@@ -18,6 +18,78 @@ app.use('/static/*', serveStatic({ root: './public' }))
 // レンダリング設定
 app.use(renderer)
 
+// ===== Helper Functions =====
+
+// 連続勤務日数をチェックする関数
+async function checkConsecutiveWorkDays(db: D1Database, employeeId: string, targetDate: string): Promise<number> {
+  const checkDate = new Date(targetDate)
+  let consecutiveDays = 0
+  
+  // 対象日より前の日付から遡って連続勤務日数をカウント
+  for (let i = 1; i <= 10; i++) { // 最大10日遡る
+    const prevDate = new Date(checkDate)
+    prevDate.setDate(prevDate.getDate() - i)
+    const prevDateStr = prevDate.toISOString().split('T')[0]
+    
+    const record = await db.prepare(
+      'SELECT clock_in_time FROM attendance_records WHERE employee_id = ? AND date = ?'
+    ).bind(employeeId, prevDateStr).first()
+    
+    if (record && record.clock_in_time) {
+      consecutiveDays++
+    } else {
+      break // 勤務記録がない日が見つかったら終了
+    }
+  }
+  
+  return consecutiveDays
+}
+
+// 出勤記録を挿入する関数
+async function insertAttendanceRecord(db: D1Database, employeeId: string, date: string, clockInTime: string, location: string) {
+  return await db.prepare(
+    `INSERT OR REPLACE INTO attendance_records 
+     (employee_id, date, clock_in_time, location, updated_at) 
+     VALUES (?, ?, ?, ?, ?)`
+  ).bind(employeeId, date, clockInTime, location, clockInTime).run()
+}
+
+// 月の勤務日数と休日数をチェックする関数
+async function checkMonthlyWorkDays(db: D1Database, employeeId: string, targetDate: string) {
+  const year = targetDate.substring(0, 4)
+  const month = targetDate.substring(5, 7)
+  
+  const { results } = await db.prepare(
+    `SELECT COUNT(*) as work_days 
+     FROM attendance_records 
+     WHERE employee_id = ? AND strftime('%Y-%m', date) = ? AND clock_in_time IS NOT NULL`
+  ).bind(employeeId, `${year}-${month}`).all()
+  
+  const workDays = results[0]?.work_days || 0
+  
+  // 月の総日数を取得
+  const totalDaysInMonth = new Date(parseInt(year), parseInt(month), 0).getDate()
+  const restDays = totalDaysInMonth - workDays
+  
+  return { workDays, restDays, totalDaysInMonth }
+}
+
+// 年間有給取得数をチェックする関数  
+async function checkAnnualPaidLeaves(db: D1Database, employeeId: string, targetDate: string) {
+  const year = targetDate.substring(0, 4)
+  
+  const { results } = await db.prepare(
+    `SELECT COUNT(*) as paid_leaves_taken 
+     FROM paid_leaves 
+     WHERE employee_id = ? AND strftime('%Y', leave_date) = ? AND approved = 1`
+  ).bind(employeeId, year).all()
+  
+  const paidLeavesTaken = results[0]?.paid_leaves_taken || 0
+  const remainingPaidLeaves = Math.max(0, 5 - paidLeavesTaken) // 年5日制限
+  
+  return { paidLeavesTaken, remainingPaidLeaves }
+}
+
 // ===== API Routes =====
 
 // 社員一覧取得
@@ -49,14 +121,35 @@ app.post('/api/attendance/clock-in', async (c) => {
       return c.json({ error: '既に出勤打刻済みです' }, 400)
     }
     
-    // 出勤記録を挿入または更新
-    await c.env.DB.prepare(
-      `INSERT OR REPLACE INTO attendance_records 
-       (employee_id, date, clock_in_time, location, updated_at) 
-       VALUES (?, ?, ?, ?, ?)`
-    ).bind(employee_id, today, now, location, now).run()
+    // 連続勤務日数チェック（5日制限）
+    const consecutiveWorkDays = await checkConsecutiveWorkDays(c.env.DB, employee_id, today)
+    if (consecutiveWorkDays >= 5) {
+      return c.json({ 
+        error: `連続勤務が${consecutiveWorkDays}日となります。連続勤務は5日までです。休日を取得してください。`,
+        warning: true,
+        consecutiveDays: consecutiveWorkDays
+      }, 400)
+    }
     
-    return c.json({ message: '出勤打刻完了', clock_in_time: now })
+    // 警告レベル（4日連続）
+    if (consecutiveWorkDays === 4) {
+      const result = await insertAttendanceRecord(c.env.DB, employee_id, today, now, location)
+      return c.json({ 
+        message: '出勤打刻完了',
+        warning: `連続勤務${consecutiveWorkDays + 1}日目です。明日は休日を推奨します。`,
+        clock_in_time: now,
+        consecutiveDays: consecutiveWorkDays + 1
+      })
+    }
+    
+    // 通常の出勤記録を挿入
+    await insertAttendanceRecord(c.env.DB, employee_id, today, now, location)
+    
+    return c.json({ 
+      message: '出勤打刻完了', 
+      clock_in_time: now,
+      consecutiveDays: consecutiveWorkDays + 1
+    })
   } catch (error) {
     console.error('Clock-in error:', error)
     return c.json({ error: '出勤打刻に失敗しました' }, 500)
@@ -191,6 +284,61 @@ app.get('/api/attendance/today/all', async (c) => {
   } catch (error) {
     console.error('Error fetching today attendance:', error)
     return c.json({ error: 'Failed to fetch today attendance' }, 500)
+  }
+})
+
+// 業務制約チェックAPI
+app.get('/api/business-constraints/:employee_id', async (c) => {
+  try {
+    const employee_id = c.req.param('employee_id')
+    const today = new Date().toISOString().split('T')[0]
+    
+    // 連続勤務日数チェック
+    const consecutiveDays = await checkConsecutiveWorkDays(c.env.DB, employee_id, today)
+    
+    // 月の勤務状況チェック
+    const monthlyData = await checkMonthlyWorkDays(c.env.DB, employee_id, today)
+    
+    // 年間有給取得状況チェック
+    const paidLeaveData = await checkAnnualPaidLeaves(c.env.DB, employee_id, today)
+    
+    // 制約チェック結果
+    const constraints = {
+      consecutive_work_days: {
+        current: consecutiveDays,
+        limit: 5,
+        status: consecutiveDays >= 5 ? 'violation' : consecutiveDays === 4 ? 'warning' : 'ok',
+        message: consecutiveDays >= 5 
+          ? '連続勤務制限違反：休日取得が必要です'
+          : consecutiveDays === 4 
+          ? '連続勤務4日：明日は休日を推奨します'
+          : '連続勤務制限内です'
+      },
+      monthly_rest_days: {
+        current_work_days: monthlyData.workDays,
+        current_rest_days: monthlyData.restDays,
+        total_days_in_month: monthlyData.totalDaysInMonth,
+        target_rest_days: 10, // 月平均10日
+        status: monthlyData.restDays < 8 ? 'warning' : 'ok',
+        message: monthlyData.restDays < 8 
+          ? `今月の休日が${monthlyData.restDays}日です。目標10日まで${10 - monthlyData.restDays}日必要です`
+          : '月間休日数は適切です'
+      },
+      paid_leaves: {
+        taken: paidLeaveData.paidLeavesTaken,
+        remaining: paidLeaveData.remainingPaidLeaves,
+        annual_target: 5,
+        status: paidLeaveData.paidLeavesTaken === 0 ? 'warning' : 'ok',
+        message: paidLeaveData.paidLeavesTaken === 0 
+          ? '今年度有給を取得していません。年5日の取得が必要です'
+          : `有給${paidLeaveData.paidLeavesTaken}日取得済み（残り${paidLeaveData.remainingPaidLeaves}日）`
+      }
+    }
+    
+    return c.json({ constraints })
+  } catch (error) {
+    console.error('Error checking business constraints:', error)
+    return c.json({ error: 'Failed to check business constraints' }, 500)
   }
 })
 

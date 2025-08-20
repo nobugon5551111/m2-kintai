@@ -51,8 +51,14 @@ class AttendanceSystem {
       this.selectedEmployeeId = e.target.value;
       if (this.selectedEmployeeId) {
         this.loadTodayStatus();
+        this.loadBusinessConstraints();
       } else {
         document.getElementById('todayStatus').innerHTML = '社員を選択してください';
+        // 業務制約エリアを非表示
+        const constraintsDiv = document.getElementById('businessConstraints');
+        if (constraintsDiv) {
+          constraintsDiv.style.display = 'none';
+        }
       }
     });
 
@@ -77,13 +83,48 @@ class AttendanceSystem {
         location: location
       });
       
-      this.showMessage(response.data.message, 'success');
+      // 成功時のメッセージ表示
+      let messageType = 'success';
+      if (response.data.warning) {
+        messageType = 'warning';
+      }
+      
+      this.showMessage(response.data.message, messageType);
+      
+      // 警告がある場合は追加メッセージ
+      if (response.data.warning) {
+        setTimeout(() => {
+          this.showMessage(response.data.warning, 'warning');
+        }, 1500);
+      }
+      
+      // 連続勤務日数表示
+      if (response.data.consecutiveDays) {
+        setTimeout(() => {
+          this.showMessage(`連続勤務：${response.data.consecutiveDays}日目`, 'info');
+        }, 3000);
+      }
+      
       await this.loadTodayStatus();
       await this.loadAllEmployeesTodayStatus();
+      await this.loadBusinessConstraints();
       
     } catch (error) {
-      const message = error.response?.data?.error || '出勤打刻に失敗しました';
-      this.showMessage(message, 'error');
+      const errorData = error.response?.data;
+      const message = errorData?.error || '出勤打刻に失敗しました';
+      
+      // 業務制約違反の場合は特別処理
+      if (errorData?.warning === true) {
+        this.showMessage(message, 'error');
+        // 連続勤務日数も表示
+        if (errorData.consecutiveDays) {
+          setTimeout(() => {
+            this.showMessage(`現在の連続勤務：${errorData.consecutiveDays}日`, 'warning');
+          }, 2000);
+        }
+      } else {
+        this.showMessage(message, 'error');
+      }
     }
   }
 
@@ -195,6 +236,88 @@ class AttendanceSystem {
       console.error('今日の勤怠状況読み込みエラー:', error);
       document.getElementById('todayStatus').innerHTML = '<p class="text-red-500">勤怠状況の読み込みに失敗しました</p>';
     }
+  }
+
+  async loadBusinessConstraints() {
+    if (!this.selectedEmployeeId) return;
+
+    try {
+      const response = await axios.get(`/api/business-constraints/${this.selectedEmployeeId}`);
+      const constraints = response.data.constraints;
+      
+      // 業務制約情報をUIに表示
+      this.displayBusinessConstraints(constraints);
+      
+    } catch (error) {
+      console.error('業務制約情報読み込みエラー:', error);
+    }
+  }
+
+  displayBusinessConstraints(constraints) {
+    // 業務制約情報表示エリアを動的に作成または更新
+    let constraintsDiv = document.getElementById('businessConstraints');
+    if (!constraintsDiv) {
+      // 新しい業務制約表示エリアを作成
+      constraintsDiv = document.createElement('div');
+      constraintsDiv.id = 'businessConstraints';
+      constraintsDiv.className = 'bg-white rounded-lg shadow-md p-6 mb-6';
+      
+      const todayStatusDiv = document.getElementById('todayStatus').parentElement;
+      todayStatusDiv.parentNode.insertBefore(constraintsDiv, todayStatusDiv.nextSibling);
+    }
+    
+    let html = `
+      <h2 class="text-xl font-bold text-gray-800 mb-4">
+        <i class="fas fa-exclamation-triangle mr-2"></i>
+        業務制約チェック
+      </h2>
+      <div class="space-y-3">
+    `;
+    
+    // 連続勤務日数
+    const consecutiveStatus = constraints.consecutive_work_days.status;
+    const consecutiveColor = consecutiveStatus === 'violation' ? 'text-red-600' 
+      : consecutiveStatus === 'warning' ? 'text-yellow-600' : 'text-green-600';
+    const consecutiveIcon = consecutiveStatus === 'violation' ? 'fas fa-times-circle' 
+      : consecutiveStatus === 'warning' ? 'fas fa-exclamation-triangle' : 'fas fa-check-circle';
+    
+    html += `
+      <div class="flex items-center">
+        <i class="${consecutiveIcon} ${consecutiveColor} mr-2"></i>
+        <span class="font-medium">連続勤務:</span>
+        <span class="ml-2 ${consecutiveColor}">${constraints.consecutive_work_days.current}日 / ${constraints.consecutive_work_days.limit}日</span>
+      </div>
+      <p class="text-sm ${consecutiveColor} ml-6">${constraints.consecutive_work_days.message}</p>
+    `;
+    
+    // 月間休日数
+    const monthlyColor = constraints.monthly_rest_days.status === 'warning' ? 'text-yellow-600' : 'text-green-600';
+    const monthlyIcon = constraints.monthly_rest_days.status === 'warning' ? 'fas fa-exclamation-triangle' : 'fas fa-check-circle';
+    
+    html += `
+      <div class="flex items-center">
+        <i class="${monthlyIcon} ${monthlyColor} mr-2"></i>
+        <span class="font-medium">今月の休日:</span>
+        <span class="ml-2 ${monthlyColor}">${constraints.monthly_rest_days.current_rest_days}日 / 目標10日</span>
+      </div>
+      <p class="text-sm ${monthlyColor} ml-6">${constraints.monthly_rest_days.message}</p>
+    `;
+    
+    // 有給取得状況
+    const paidLeaveColor = constraints.paid_leaves.status === 'warning' ? 'text-yellow-600' : 'text-green-600';
+    const paidLeaveIcon = constraints.paid_leaves.status === 'warning' ? 'fas fa-exclamation-triangle' : 'fas fa-check-circle';
+    
+    html += `
+      <div class="flex items-center">
+        <i class="${paidLeaveIcon} ${paidLeaveColor} mr-2"></i>
+        <span class="font-medium">年間有給:</span>
+        <span class="ml-2 ${paidLeaveColor}">${constraints.paid_leaves.taken}日取得 / 年5日</span>
+      </div>
+      <p class="text-sm ${paidLeaveColor} ml-6">${constraints.paid_leaves.message}</p>
+    `;
+    
+    html += '</div>';
+    constraintsDiv.innerHTML = html;
   }
 
   async loadAllEmployeesTodayStatus() {
