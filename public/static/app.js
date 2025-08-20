@@ -1,9 +1,10 @@
-// 勤怠管理システム フロントエンド JavaScript
+// 勤怠管理システム 拡張版フロントエンド JavaScript
 
-class AttendanceSystem {
+class AttendanceSystemExtended {
   constructor() {
     this.selectedEmployeeId = null;
     this.employees = [];
+    this.currentTab = 'attendance';
     this.init();
   }
 
@@ -15,7 +16,9 @@ class AttendanceSystem {
       
       // 5分間隔で全社員の状況を更新
       setInterval(() => {
-        this.loadAllEmployeesTodayStatus();
+        if (this.currentTab === 'attendance') {
+          this.loadAllEmployeesTodayStatus();
+        }
       }, 300000); // 5分 = 300,000ms
       
     } catch (error) {
@@ -30,14 +33,16 @@ class AttendanceSystem {
       this.employees = response.data.employees;
       
       const employeeSelect = document.getElementById('employeeSelect');
-      employeeSelect.innerHTML = '<option value="">社員を選択してください</option>';
-      
-      this.employees.forEach(employee => {
-        const option = document.createElement('option');
-        option.value = employee.id;
-        option.textContent = `${employee.name} ${employee.driver_capable ? '(ドライバー可)' : ''} ${employee.sc_capable ? '(SC可)' : ''}`;
-        employeeSelect.appendChild(option);
-      });
+      if (employeeSelect) {
+        employeeSelect.innerHTML = '<option value="">社員を選択してください</option>';
+        
+        this.employees.forEach(employee => {
+          const option = document.createElement('option');
+          option.value = employee.id;
+          option.textContent = `${employee.name} ${employee.driver_capable ? '(ドライバー可)' : ''} ${employee.sc_capable ? '(SC可)' : ''}`;
+          employeeSelect.appendChild(option);
+        });
+      }
       
     } catch (error) {
       console.error('社員データ読み込みエラー:', error);
@@ -46,27 +51,143 @@ class AttendanceSystem {
   }
 
   bindEvents() {
-    // 社員選択変更
-    document.getElementById('employeeSelect').addEventListener('change', (e) => {
-      this.selectedEmployeeId = e.target.value;
-      if (this.selectedEmployeeId) {
-        this.loadTodayStatus();
-        this.loadBusinessConstraints();
-      } else {
-        document.getElementById('todayStatus').innerHTML = '社員を選択してください';
-        // 業務制約エリアを非表示
-        const constraintsDiv = document.getElementById('businessConstraints');
-        if (constraintsDiv) {
-          constraintsDiv.style.display = 'none';
-        }
-      }
+    // タブ切り替えイベント
+    document.querySelectorAll('.tab-button').forEach(button => {
+      button.addEventListener('click', (e) => {
+        const tabId = e.target.id;
+        this.switchTab(tabId);
+      });
     });
 
+    // 社員選択変更
+    const employeeSelect = document.getElementById('employeeSelect');
+    if (employeeSelect) {
+      employeeSelect.addEventListener('change', (e) => {
+        this.selectedEmployeeId = e.target.value;
+        if (this.selectedEmployeeId) {
+          this.loadTodayStatus();
+          this.loadBusinessConstraints();
+        } else {
+          document.getElementById('todayStatus').innerHTML = '社員を選択してください';
+          document.getElementById('constraintsSection').style.display = 'none';
+        }
+      });
+    }
+
     // 打刻ボタン
-    document.getElementById('clockInBtn').addEventListener('click', () => this.clockIn());
-    document.getElementById('clockOutBtn').addEventListener('click', () => this.clockOut());
-    document.getElementById('breakStartBtn').addEventListener('click', () => this.breakStart());
-    document.getElementById('breakEndBtn').addEventListener('click', () => this.breakEnd());
+    const clockInBtn = document.getElementById('clockInBtn');
+    const clockOutBtn = document.getElementById('clockOutBtn');
+    const breakStartBtn = document.getElementById('breakStartBtn');
+    const breakEndBtn = document.getElementById('breakEndBtn');
+    
+    if (clockInBtn) clockInBtn.addEventListener('click', () => this.clockIn());
+    if (clockOutBtn) clockOutBtn.addEventListener('click', () => this.clockOut());
+    if (breakStartBtn) breakStartBtn.addEventListener('click', () => this.breakStart());
+    if (breakEndBtn) breakEndBtn.addEventListener('click', () => this.breakEnd());
+  }
+
+  switchTab(tabId) {
+    // すべてのタブボタンとコンテンツを非アクティブにする
+    document.querySelectorAll('.tab-button').forEach(btn => {
+      btn.classList.remove('active', 'text-blue-600', 'bg-blue-50');
+      btn.classList.add('text-gray-500');
+    });
+    
+    document.querySelectorAll('.tab-content').forEach(content => {
+      content.style.display = 'none';
+    });
+
+    // 選択されたタブをアクティブにする
+    const activeButton = document.getElementById(tabId);
+    const tabName = tabId.replace('tab', '');
+    const contentId = `tabContent${tabName}`;
+    
+    if (activeButton) {
+      activeButton.classList.add('active', 'text-blue-600', 'bg-blue-50');
+      activeButton.classList.remove('text-gray-500');
+    }
+    
+    const content = document.getElementById(contentId);
+    if (content) {
+      content.style.display = 'block';
+    }
+
+    this.currentTab = tabName.toLowerCase();
+
+    // タブ切り替え時にデータをロード
+    switch (this.currentTab) {
+      case 'shifts':
+        this.loadShiftsData();
+        break;
+      case 'paidleaves':
+        this.loadPaidLeavesData();
+        break;
+      case 'reports':
+        this.loadReportsData();
+        break;
+    }
+  }
+
+  async loadBusinessConstraints() {
+    if (!this.selectedEmployeeId) return;
+
+    try {
+      const response = await axios.get(`/api/business-constraints/${this.selectedEmployeeId}`);
+      const constraints = response.data.constraints;
+      
+      let constraintsHtml = '<div class="space-y-4">';
+      
+      // 連続勤務制限
+      const consecutiveStatus = constraints.consecutive_work_days.status;
+      const consecutiveColor = consecutiveStatus === 'violation' ? 'text-red-600' : 
+                              consecutiveStatus === 'warning' ? 'text-yellow-600' : 'text-green-600';
+      
+      constraintsHtml += `
+        <div class="flex items-center">
+          <i class="fas fa-calendar-week mr-3 ${consecutiveColor}"></i>
+          <div>
+            <div class="font-medium ${consecutiveColor}">連続勤務: ${constraints.consecutive_work_days.current}日</div>
+            <div class="text-sm text-gray-600">${constraints.consecutive_work_days.message}</div>
+          </div>
+        </div>
+      `;
+      
+      // 月間休日
+      const monthlyStatus = constraints.monthly_rest_days.status;
+      const monthlyColor = monthlyStatus === 'warning' ? 'text-yellow-600' : 'text-green-600';
+      
+      constraintsHtml += `
+        <div class="flex items-center">
+          <i class="fas fa-calendar-day mr-3 ${monthlyColor}"></i>
+          <div>
+            <div class="font-medium ${monthlyColor}">今月の休日: ${constraints.monthly_rest_days.current_rest_days}日</div>
+            <div class="text-sm text-gray-600">${constraints.monthly_rest_days.message}</div>
+          </div>
+        </div>
+      `;
+      
+      // 有給取得状況
+      const paidLeaveStatus = constraints.paid_leaves.status;
+      const paidLeaveColor = paidLeaveStatus === 'warning' ? 'text-yellow-600' : 'text-green-600';
+      
+      constraintsHtml += `
+        <div class="flex items-center">
+          <i class="fas fa-umbrella-beach mr-3 ${paidLeaveColor}"></i>
+          <div>
+            <div class="font-medium ${paidLeaveColor}">有給取得: ${constraints.paid_leaves.taken}日/年</div>
+            <div class="text-sm text-gray-600">${constraints.paid_leaves.message}</div>
+          </div>
+        </div>
+      `;
+      
+      constraintsHtml += '</div>';
+      
+      document.getElementById('constraintsContent').innerHTML = constraintsHtml;
+      document.getElementById('constraintsSection').style.display = 'block';
+      
+    } catch (error) {
+      console.error('業務制約チェックエラー:', error);
+    }
   }
 
   async clockIn() {
@@ -76,55 +197,23 @@ class AttendanceSystem {
     }
 
     const location = document.getElementById('locationSelect').value;
+    const isHolidayWork = document.getElementById('holidayWorkCheckbox').checked;
     
     try {
       const response = await axios.post('/api/attendance/clock-in', {
         employee_id: this.selectedEmployeeId,
-        location: location
+        location: location,
+        is_holiday_work: isHolidayWork
       });
       
-      // 成功時のメッセージ表示
-      let messageType = 'success';
-      if (response.data.warning) {
-        messageType = 'warning';
-      }
-      
-      this.showMessage(response.data.message, messageType);
-      
-      // 警告がある場合は追加メッセージ
-      if (response.data.warning) {
-        setTimeout(() => {
-          this.showMessage(response.data.warning, 'warning');
-        }, 1500);
-      }
-      
-      // 連続勤務日数表示
-      if (response.data.consecutiveDays) {
-        setTimeout(() => {
-          this.showMessage(`連続勤務：${response.data.consecutiveDays}日目`, 'info');
-        }, 3000);
-      }
-      
+      this.showMessage(response.data.message, response.data.warning ? 'warning' : 'success');
       await this.loadTodayStatus();
       await this.loadAllEmployeesTodayStatus();
       await this.loadBusinessConstraints();
       
     } catch (error) {
-      const errorData = error.response?.data;
-      const message = errorData?.error || '出勤打刻に失敗しました';
-      
-      // 業務制約違反の場合は特別処理
-      if (errorData?.warning === true) {
-        this.showMessage(message, 'error');
-        // 連続勤務日数も表示
-        if (errorData.consecutiveDays) {
-          setTimeout(() => {
-            this.showMessage(`現在の連続勤務：${errorData.consecutiveDays}日`, 'warning');
-          }, 2000);
-        }
-      } else {
-        this.showMessage(message, 'error');
-      }
+      const message = error.response?.data?.error || '出勤打刻に失敗しました';
+      this.showMessage(message, 'error');
     }
   }
 
@@ -139,7 +228,15 @@ class AttendanceSystem {
         employee_id: this.selectedEmployeeId
       });
       
-      this.showMessage(response.data.message, 'success');
+      let message = response.data.message;
+      if (response.data.overtime_minutes > 0) {
+        message += ` (残業: ${Math.round(response.data.overtime_minutes / 60 * 100) / 100}時間)`;
+      }
+      if (response.data.night_shift_minutes > 0) {
+        message += ` (深夜: ${Math.round(response.data.night_shift_minutes / 60 * 100) / 100}時間)`;
+      }
+      
+      this.showMessage(message, 'success');
       await this.loadTodayStatus();
       await this.loadAllEmployeesTodayStatus();
       
@@ -211,12 +308,23 @@ class AttendanceSystem {
       
       if (todayRecord.clock_in_time) {
         const clockInTime = new Date(todayRecord.clock_in_time).toLocaleTimeString('ja-JP', {hour: '2-digit', minute: '2-digit'});
-        statusHtml += `<p><span class="font-medium text-green-600">出勤:</span> ${clockInTime} (${todayRecord.location})</p>`;
+        statusHtml += `<p><span class="font-medium text-green-600">出勤:</span> ${clockInTime} (${todayRecord.location})`;
+        if (todayRecord.is_holiday_work) {
+          statusHtml += ' <span class="text-orange-600 font-medium">[休日出勤]</span>';
+        }
+        statusHtml += '</p>';
       }
       
       if (todayRecord.clock_out_time) {
         const clockOutTime = new Date(todayRecord.clock_out_time).toLocaleTimeString('ja-JP', {hour: '2-digit', minute: '2-digit'});
-        statusHtml += `<p><span class="font-medium text-red-600">退勤:</span> ${clockOutTime}</p>`;
+        statusHtml += `<p><span class="font-medium text-red-600">退勤:</span> ${clockOutTime}`;
+        if (todayRecord.overtime_minutes > 0) {
+          statusHtml += ` <span class="text-purple-600">(残業: ${Math.round(todayRecord.overtime_minutes / 60 * 100) / 100}h)</span>`;
+        }
+        if (todayRecord.night_shift_minutes > 0) {
+          statusHtml += ` <span class="text-indigo-600">(深夜: ${Math.round(todayRecord.night_shift_minutes / 60 * 100) / 100}h)</span>`;
+        }
+        statusHtml += '</p>';
       }
       
       if (todayRecord.break_start_time) {
@@ -238,94 +346,14 @@ class AttendanceSystem {
     }
   }
 
-  async loadBusinessConstraints() {
-    if (!this.selectedEmployeeId) return;
-
-    try {
-      const response = await axios.get(`/api/business-constraints/${this.selectedEmployeeId}`);
-      const constraints = response.data.constraints;
-      
-      // 業務制約情報をUIに表示
-      this.displayBusinessConstraints(constraints);
-      
-    } catch (error) {
-      console.error('業務制約情報読み込みエラー:', error);
-    }
-  }
-
-  displayBusinessConstraints(constraints) {
-    // 業務制約情報表示エリアを動的に作成または更新
-    let constraintsDiv = document.getElementById('businessConstraints');
-    if (!constraintsDiv) {
-      // 新しい業務制約表示エリアを作成
-      constraintsDiv = document.createElement('div');
-      constraintsDiv.id = 'businessConstraints';
-      constraintsDiv.className = 'bg-white rounded-lg shadow-md p-6 mb-6';
-      
-      const todayStatusDiv = document.getElementById('todayStatus').parentElement;
-      todayStatusDiv.parentNode.insertBefore(constraintsDiv, todayStatusDiv.nextSibling);
-    }
-    
-    let html = `
-      <h2 class="text-xl font-bold text-gray-800 mb-4">
-        <i class="fas fa-exclamation-triangle mr-2"></i>
-        業務制約チェック
-      </h2>
-      <div class="space-y-3">
-    `;
-    
-    // 連続勤務日数
-    const consecutiveStatus = constraints.consecutive_work_days.status;
-    const consecutiveColor = consecutiveStatus === 'violation' ? 'text-red-600' 
-      : consecutiveStatus === 'warning' ? 'text-yellow-600' : 'text-green-600';
-    const consecutiveIcon = consecutiveStatus === 'violation' ? 'fas fa-times-circle' 
-      : consecutiveStatus === 'warning' ? 'fas fa-exclamation-triangle' : 'fas fa-check-circle';
-    
-    html += `
-      <div class="flex items-center">
-        <i class="${consecutiveIcon} ${consecutiveColor} mr-2"></i>
-        <span class="font-medium">連続勤務:</span>
-        <span class="ml-2 ${consecutiveColor}">${constraints.consecutive_work_days.current}日 / ${constraints.consecutive_work_days.limit}日</span>
-      </div>
-      <p class="text-sm ${consecutiveColor} ml-6">${constraints.consecutive_work_days.message}</p>
-    `;
-    
-    // 月間休日数
-    const monthlyColor = constraints.monthly_rest_days.status === 'warning' ? 'text-yellow-600' : 'text-green-600';
-    const monthlyIcon = constraints.monthly_rest_days.status === 'warning' ? 'fas fa-exclamation-triangle' : 'fas fa-check-circle';
-    
-    html += `
-      <div class="flex items-center">
-        <i class="${monthlyIcon} ${monthlyColor} mr-2"></i>
-        <span class="font-medium">今月の休日:</span>
-        <span class="ml-2 ${monthlyColor}">${constraints.monthly_rest_days.current_rest_days}日 / 目標10日</span>
-      </div>
-      <p class="text-sm ${monthlyColor} ml-6">${constraints.monthly_rest_days.message}</p>
-    `;
-    
-    // 有給取得状況
-    const paidLeaveColor = constraints.paid_leaves.status === 'warning' ? 'text-yellow-600' : 'text-green-600';
-    const paidLeaveIcon = constraints.paid_leaves.status === 'warning' ? 'fas fa-exclamation-triangle' : 'fas fa-check-circle';
-    
-    html += `
-      <div class="flex items-center">
-        <i class="${paidLeaveIcon} ${paidLeaveColor} mr-2"></i>
-        <span class="font-medium">年間有給:</span>
-        <span class="ml-2 ${paidLeaveColor}">${constraints.paid_leaves.taken}日取得 / 年5日</span>
-      </div>
-      <p class="text-sm ${paidLeaveColor} ml-6">${constraints.paid_leaves.message}</p>
-    `;
-    
-    html += '</div>';
-    constraintsDiv.innerHTML = html;
-  }
-
   async loadAllEmployeesTodayStatus() {
     try {
       const response = await axios.get('/api/attendance/today/all');
       const attendanceData = response.data.today_attendance;
       
       const tableBody = document.getElementById('allEmployeesTable');
+      if (!tableBody) return;
+      
       tableBody.innerHTML = '';
       
       attendanceData.forEach(employee => {
@@ -342,14 +370,21 @@ class AttendanceSystem {
           
         const breakStatus = this.getBreakStatus(employee);
         const location = employee.location || '-';
+        const overtime = employee.overtime_minutes > 0 
+          ? `${Math.round(employee.overtime_minutes / 60 * 100) / 100}h` 
+          : '-';
         const status = this.getEmployeeStatus(employee);
         
         row.innerHTML = `
-          <td class="px-4 py-3 text-sm text-gray-900 font-medium">${employee.name}</td>
+          <td class="px-4 py-3 text-sm text-gray-900 font-medium">
+            ${employee.name}
+            ${employee.is_holiday_work ? ' <span class="text-xs text-orange-600">[休日]</span>' : ''}
+          </td>
           <td class="px-4 py-3 text-sm text-gray-700">${clockInTime}</td>
           <td class="px-4 py-3 text-sm text-gray-700">${clockOutTime}</td>
           <td class="px-4 py-3 text-sm text-gray-700">${breakStatus}</td>
           <td class="px-4 py-3 text-sm text-gray-700">${location}</td>
+          <td class="px-4 py-3 text-sm text-gray-700">${overtime}</td>
           <td class="px-4 py-3 text-sm">${status}</td>
         `;
         
@@ -382,8 +417,111 @@ class AttendanceSystem {
     }
   }
 
+  async loadShiftsData() {
+    // シフト管理データの読み込み
+    const shiftsContent = document.getElementById('shiftsContent');
+    if (shiftsContent) {
+      shiftsContent.innerHTML = `
+        <div class="text-center text-gray-500 py-8">
+          <i class="fas fa-calendar-alt text-4xl mb-4"></i>
+          <p>シフト管理機能は開発中です</p>
+          <p class="text-sm mt-2">連続勤務5日制限とクライアント台数連携を含む予定です</p>
+        </div>
+      `;
+    }
+  }
+
+  async loadPaidLeavesData() {
+    // 有給管理データの読み込み
+    const paidLeavesContent = document.getElementById('paidLeavesContent');
+    if (paidLeavesContent) {
+      paidLeavesContent.innerHTML = `
+        <div class="text-center text-gray-500 py-8">
+          <i class="fas fa-umbrella-beach text-4xl mb-4"></i>
+          <p>有給管理機能は開発中です</p>
+          <p class="text-sm mt-2">年5日制限と申請・承認フローを含む予定です</p>
+        </div>
+      `;
+    }
+  }
+
+  async loadReportsData() {
+    // レポートデータの読み込み
+    const reportsContent = document.getElementById('reportsContent');
+    if (reportsContent) {
+      if (!this.selectedEmployeeId) {
+        reportsContent.innerHTML = `
+          <div class="text-center text-gray-500 py-8">
+            <i class="fas fa-chart-bar text-4xl mb-4"></i>
+            <p>社員を選択してください</p>
+          </div>
+        `;
+        return;
+      }
+
+      try {
+        const response = await axios.get(`/api/reports/monthly/${this.selectedEmployeeId}`);
+        const report = response.data.report;
+        
+        reportsContent.innerHTML = `
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+            <div class="bg-blue-50 p-4 rounded-lg">
+              <div class="flex items-center">
+                <i class="fas fa-calendar-check text-blue-600 text-2xl mr-3"></i>
+                <div>
+                  <div class="text-2xl font-bold text-blue-600">${report.total_work_days}</div>
+                  <div class="text-sm text-gray-600">出勤日数</div>
+                </div>
+              </div>
+            </div>
+            <div class="bg-purple-50 p-4 rounded-lg">
+              <div class="flex items-center">
+                <i class="fas fa-clock text-purple-600 text-2xl mr-3"></i>
+                <div>
+                  <div class="text-2xl font-bold text-purple-600">${report.total_overtime_hours}h</div>
+                  <div class="text-sm text-gray-600">残業時間</div>
+                </div>
+              </div>
+            </div>
+            <div class="bg-indigo-50 p-4 rounded-lg">
+              <div class="flex items-center">
+                <i class="fas fa-moon text-indigo-600 text-2xl mr-3"></i>
+                <div>
+                  <div class="text-2xl font-bold text-indigo-600">${report.total_night_shift_hours}h</div>
+                  <div class="text-sm text-gray-600">深夜勤務</div>
+                </div>
+              </div>
+            </div>
+            <div class="bg-green-50 p-4 rounded-lg">
+              <div class="flex items-center">
+                <i class="fas fa-umbrella-beach text-green-600 text-2xl mr-3"></i>
+                <div>
+                  <div class="text-2xl font-bold text-green-600">${report.paid_leaves_taken}</div>
+                  <div class="text-sm text-gray-600">有給取得日数</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="text-center text-gray-500">
+            <p class="text-sm">詳細レポート機能は今後実装予定です</p>
+          </div>
+        `;
+      } catch (error) {
+        console.error('レポート読み込みエラー:', error);
+        reportsContent.innerHTML = `
+          <div class="text-center text-red-500 py-8">
+            <i class="fas fa-exclamation-triangle text-4xl mb-4"></i>
+            <p>レポートの読み込みに失敗しました</p>
+          </div>
+        `;
+      }
+    }
+  }
+
   showMessage(message, type = 'info') {
     const messageArea = document.getElementById('messageArea');
+    if (!messageArea) return;
+    
     const messageDiv = document.createElement('div');
     
     let bgColor, textColor, icon;
@@ -431,5 +569,5 @@ class AttendanceSystem {
 
 // DOMが読み込まれたら初期化
 document.addEventListener('DOMContentLoaded', () => {
-  new AttendanceSystem();
+  new AttendanceSystemExtended();
 });
