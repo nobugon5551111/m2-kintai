@@ -1,21 +1,179 @@
-```txt
-npm install
-npm run dev
+# 勤怠管理システム
+
+## プロジェクト概要
+- **名前**: 勤怠管理システム (Attendance Management System)
+- **目標**: スマホからの出退勤打刻と勤怠状況管理をリアルタイムで行う
+- **主要機能**:
+  - スマホでの出退勤打刻（本社・新倉庫対応）
+  - 休憩時間の記録
+  - リアルタイム勤怠状況表示
+  - 社員管理（ドライバー・SC区分）
+  - 勤怠履歴管理
+
+## 公開URL
+- **開発環境**: https://3000-ialrgop9gnfqnd4s9q89g-6532622b.e2b.dev
+- **GitHub**: https://github.com/username/webapp (要設定)
+
+## データアーキテクチャ
+
+### データモデル
+1. **employees** - 社員情報
+   - 基本情報（名前、アクティブ状態）
+   - ドライバー可否、SC可否フラグ
+   
+2. **attendance_records** - 出退勤記録
+   - 出勤・退勤時間
+   - 休憩開始・終了時間、休憩時間（分）
+   - 残業・深夜勤務時間
+   - 打刻場所（本社/新倉庫）
+   
+3. **paid_leaves** - 有給休暇管理
+4. **client_schedules** - クライアント台数管理
+5. **shifts** - シフト管理
+6. **leave_requests** - 休み希望管理
+
+### ストレージサービス
+- **Cloudflare D1**: 勤怠データ・社員情報の管理
+- **ローカル開発**: SQLite（--local フラグでローカルD1使用）
+
+### データフロー
+1. フロントエンド → Hono API → D1データベース
+2. リアルタイム更新（5分間隔で全社員状況を自動更新）
+3. 打刻時に即座に全体表示を更新
+
+## 機能詳細
+
+### 現在実装済み機能
+1. **社員選択システム**
+   - ドロップダウンから社員を選択
+   - ドライバー・SC可否情報表示
+
+2. **出退勤打刻**
+   - 出勤打刻（場所選択：本社/新倉庫）
+   - 退勤打刻
+   - 休憩開始・終了
+   - 重複打刻防止
+
+3. **リアルタイム状況表示**
+   - 選択社員の今日の勤怠状況
+   - 全社員の今日の勤怠一覧
+   - 勤務状態表示（未出勤/勤務中/休憩中/退勤済み）
+
+4. **API エンドポイント**
+   - `GET /api/employees` - 社員一覧
+   - `POST /api/attendance/clock-in` - 出勤打刻
+   - `POST /api/attendance/clock-out` - 退勤打刻
+   - `POST /api/attendance/break-start` - 休憩開始
+   - `POST /api/attendance/break-end` - 休憩終了
+   - `GET /api/attendance/:employee_id` - 個人勤怠履歴
+   - `GET /api/attendance/today/all` - 全社員今日の状況
+
+### 未実装機能（将来拡張）
+1. **シフト管理機能**
+   - 連続勤務5日制限
+   - クライアント台数との連携
+   - 休み希望管理
+   
+2. **レポート機能**
+   - 月次勤怠レポート
+   - 残業時間集計
+   - 有給取得状況
+
+3. **管理者機能**
+   - 勤怠承認システム
+   - 社員情報編集
+   - システム設定
+
+## ユーザーガイド
+
+### 基本的な使い方
+1. **社員選択**: ページ上部のドロップダウンから自分の名前を選択
+2. **出勤打刻**: 打刻場所を選択して「出勤」ボタンをクリック
+3. **休憩**: 必要に応じて「休憩開始」「休憩終了」ボタンを使用
+4. **退勤打刻**: 「退勤」ボタンをクリック
+
+### 画面構成
+- **社員選択エリア**: 社員の選択
+- **出退勤打刻エリア**: 打刻操作
+- **今日の勤怠状況**: 選択した社員の今日の状況
+- **全社員の今日の状況**: 全社員のリアルタイム勤怠状況
+
+### 注意事項
+- 出勤打刻せずに休憩や退勤はできません
+- 重複打刻はできません（エラーメッセージが表示されます）
+- 打刻後は自動的に全体の表示が更新されます
+
+## 技術スタック
+
+### バックエンド
+- **Hono Framework**: 軽量で高速なWebフレームワーク
+- **Cloudflare Workers**: エッジランタイム
+- **Cloudflare D1**: SQLiteベースのグローバル分散データベース
+- **TypeScript**: 型安全性とコード品質向上
+
+### フロントエンド
+- **Vanilla JavaScript**: シンプルで高速な動作
+- **Tailwind CSS**: ユーティリティファーストCSSフレームワーク
+- **Font Awesome**: アイコンライブラリ
+- **Axios**: HTTP通信ライブラリ
+
+### 開発・運用
+- **Wrangler**: Cloudflare開発・デプロイツール  
+- **PM2**: プロセス管理（開発環境）
+- **Git**: バージョン管理
+- **Vite**: ビルドツール
+
+## デプロイ情報
+- **プラットフォーム**: Cloudflare Pages
+- **状態**: ✅ 開発環境稼働中
+- **データベース**: ローカルD1（開発環境）
+- **最終更新**: 2025-08-20
+
+## 開発コマンド
+
+### ローカル開発
+```bash
+# プロジェクトビルド
+npm run build
+
+# データベースマイグレーション
+npm run db:migrate:local
+
+# テストデータ投入
+npm run db:seed
+
+# 開発サーバー起動（PM2使用）
+pm2 start ecosystem.config.cjs
+
+# データベースリセット
+npm run db:reset
 ```
 
-```txt
-npm run deploy
+### テスト
+```bash
+# サーバー接続テスト
+npm run test
+
+# API動作確認
+curl http://localhost:3000/api/employees
 ```
 
-[For generating/synchronizing types based on your Worker configuration run](https://developers.cloudflare.com/workers/wrangler/commands/#types):
+## 推奨される次のステップ
 
-```txt
-npm run cf-typegen
-```
-
-Pass the `CloudflareBindings` as generics when instantiation `Hono`:
-
-```ts
-// src/index.ts
-const app = new Hono<{ Bindings: CloudflareBindings }>()
-```
+1. **本格デプロイの準備**
+   - Cloudflare D1本番データベース作成
+   - 本番環境へのデプロイ
+   
+2. **機能拡張**
+   - シフト管理機能の実装
+   - 月次レポート機能
+   - モバイル対応の改善
+   
+3. **セキュリティ強化**
+   - 認証システムの導入
+   - アクセス制御の実装
+   
+4. **運用改善**
+   - ログ機能の強化
+   - エラーハンドリングの改善
+   - パフォーマンス最適化
