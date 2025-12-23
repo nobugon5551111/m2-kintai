@@ -1,0 +1,1732 @@
+class AdminApp {
+    constructor() {
+        this.sessionToken = localStorage.getItem('session_token');
+        this.currentUser = JSON.parse(localStorage.getItem('user') || '{}');
+        this.currentTab = 'attendance';
+        this.employees = [];
+        this.selectedEmployeeId = null;
+        this.currentMonth = new Date().toISOString().slice(0, 7);
+        
+        // DOM読み込み確認後に初期化
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', () => this.init());
+        } else {
+            this.init();
+        }
+    }
+    
+    async init() {
+        // 認証チェック
+        if (!this.sessionToken || this.currentUser.role !== 'admin') {
+            window.location.href = '/';
+            return;
+        }
+        
+        console.log('AdminApp initializing...');
+        
+        // DOM要素が存在するか確認
+        this.waitForElements([
+            'tabAttendance', 'tabShifts', 'tabPaidLeaves', 'tabReports', 'tabAdmin',
+            'logoutBtn', 'employeeSelect'
+        ]).then(() => {
+            this.setupEventListeners();
+            this.loadEmployees();
+            this.loadTodayStatus();
+            this.loadAttendanceRecords();
+            this.loadSystemInfo();
+            this.setupQRCodeButton();
+            
+            // TKCエクスポートの初期化
+            this.initializeTkcExport();
+        }).catch(error => {
+            console.error('Required DOM elements not found:', error);
+            setTimeout(() => this.init(), 1000); // 1秒後に再試行
+        });
+    }
+    
+    // DOM要素の存在を待機する関数
+    waitForElements(elementIds, timeout = 5000) {
+        return new Promise((resolve, reject) => {
+            const startTime = Date.now();
+            
+            const checkElements = () => {
+                const missingElements = elementIds.filter(id => !document.getElementById(id));
+                
+                if (missingElements.length === 0) {
+                    resolve();
+                } else if (Date.now() - startTime > timeout) {
+                    reject(new Error(`Timeout waiting for elements: ${missingElements.join(', ')}`));
+                } else {
+                    setTimeout(checkElements, 100);
+                }
+            };
+            
+            checkElements();
+        });
+    }
+    
+    setupEventListeners() {
+        console.log('Setting up event listeners...');
+        
+        try {
+            // タブ切り替え - クリックハンドラーを直接設定
+            this.setupTabEventListeners();
+            
+            // ログアウト
+            const logoutBtn = document.getElementById('logoutBtn');
+            if (logoutBtn) {
+                logoutBtn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    this.logout();
+                });
+                console.log('Logout event listener added');
+            }
+            
+            // 社員選択
+            const employeeSelect = document.getElementById('employeeSelect');
+            if (employeeSelect) {
+                employeeSelect.addEventListener('change', (e) => {
+                    this.selectedEmployeeId = e.target.value;
+                    if (this.selectedEmployeeId) {
+                        this.loadConstraints();
+                        this.loadAttendanceRecords();
+                    } else {
+                        this.hideConstraints();
+                    }
+                });
+                console.log('Employee select event listener added');
+            }
+            
+            // 打刻ボタン
+            this.setupClockButtons();
+            
+            // 管理機能ボタン
+            this.setupAdminButtons();
+            
+            // 編集モーダル
+            this.setupEditModal();
+            
+        } catch (error) {
+            console.error('Error setting up event listeners:', error);
+        }
+    }
+    
+    setupTabEventListeners() {
+        // タブボタンにクリックイベントを設定
+        const setupTabButton = (buttonId, tabName) => {
+            const button = document.getElementById(buttonId);
+            if (button) {
+                // 既存のイベントリスナーを削除
+                button.replaceWith(button.cloneNode(true));
+                const newButton = document.getElementById(buttonId);
+                
+                newButton.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    console.log(`Tab clicked: ${tabName}`);
+                    this.switchTab(tabName);
+                });
+                console.log(`Event listener added for ${buttonId}`);
+                return true;
+            } else {
+                console.warn(`Tab button not found: ${buttonId}`);
+                return false;
+            }
+        };
+        
+        // 各タブボタンを設定
+        setupTabButton('tabAttendance', 'attendance');
+        setupTabButton('tabShifts', 'shifts');
+        setupTabButton('tabPaidLeaves', 'paidleaves');
+        setupTabButton('tabReports', 'reports');
+        setupTabButton('tabAdmin', 'admin');
+        
+        // グローバルイベントリスナーも追加（フォールバック用）
+        document.addEventListener('click', (e) => {
+            if (e.target.classList.contains('tab-button')) {
+                e.preventDefault();
+                const buttonId = e.target.id;
+                const tabNameMap = {
+                    'tabAttendance': 'attendance',
+                    'tabShifts': 'shifts',
+                    'tabPaidLeaves': 'paidleaves',
+                    'tabReports': 'reports',
+                    'tabAdmin': 'admin'
+                };
+                
+                const tabName = tabNameMap[buttonId];
+                if (tabName) {
+                    console.log(`Global tab click handler: ${tabName}`);
+                    this.switchTab(tabName);
+                }
+            }
+        });
+    }
+    
+    setupClockButtons() {
+        const clockButtons = [
+            { id: 'clockInBtn', action: () => this.clockIn() },
+            { id: 'clockOutBtn', action: () => this.clockOut() },
+            { id: 'breakStartBtn', action: () => this.breakStart() },
+            { id: 'breakEndBtn', action: () => this.breakEnd() }
+        ];
+        
+        clockButtons.forEach(btn => {
+            const element = document.getElementById(btn.id);
+            if (element) {
+                element.addEventListener('click', btn.action);
+                console.log(`Clock button event listener added: ${btn.id}`);
+            }
+        });
+    }
+    
+    setupAdminButtons() {
+        // バックアップボタン
+        const backupButtons = [
+            { id: 'backupAllBtn', type: 'all' },
+            { id: 'backupEmployeesBtn', type: 'employees' },
+            { id: 'backupAttendanceBtn', type: 'attendance' }
+        ];
+        
+        backupButtons.forEach(btn => {
+            const element = document.getElementById(btn.id);
+            if (element) {
+                element.addEventListener('click', () => this.backup(btn.type));
+            }
+        });
+        
+        // その他の管理ボタン
+        const adminButtons = [
+            { id: 'selectFileBtn', action: () => document.getElementById('importFileInput')?.click() },
+            { id: 'importDataBtn', action: () => this.importData() },
+            { id: 'resetAttendanceBtn', action: () => this.resetData('attendance') },
+            { id: 'resetPaidLeavesBtn', action: () => this.resetData('paid-leaves') },
+            { id: 'resetShiftsBtn', action: () => this.resetData('shifts') },
+            { id: 'refreshInfoBtn', action: () => this.loadSystemInfo() },
+            
+            // TKCエクスポート機能
+            { id: 'tkcPreviewBtn', action: () => this.previewTkcData() },
+            { id: 'tkcExportBtn', action: () => this.exportTkcData() }
+        ];
+        
+        adminButtons.forEach(btn => {
+            const element = document.getElementById(btn.id);
+            if (element) {
+                element.addEventListener('click', btn.action);
+            }
+        });
+        
+        // ファイル選択
+        const fileInput = document.getElementById('importFileInput');
+        if (fileInput) {
+            fileInput.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    const importBtn = document.getElementById('importDataBtn');
+                    const selectBtn = document.getElementById('selectFileBtn');
+                    if (importBtn) importBtn.disabled = false;
+                    if (selectBtn) selectBtn.textContent = file.name;
+                }
+            });
+        }
+        
+        // 新機能のボタンイベント
+        this.setupNewTabButtons();
+    }
+    
+    setupEditModal() {
+        const modalElements = [
+            { id: 'closeModal', action: () => this.closeEditModal() },
+            { id: 'cancelEdit', action: () => this.closeEditModal() },
+            { id: 'editForm', action: (e) => this.saveEdit(e), event: 'submit' }
+        ];
+        
+        modalElements.forEach(el => {
+            const element = document.getElementById(el.id);
+            if (element) {
+                const eventType = el.event || 'click';
+                element.addEventListener(eventType, el.action);
+            }
+        });
+    }
+    
+    switchTab(tabName) {
+        console.log(`Switching to tab: ${tabName}`);
+        
+        try {
+            // タブボタンの状態を更新
+            document.querySelectorAll('.tab-button').forEach(button => {
+                button.classList.remove('active', 'text-blue-600', 'bg-blue-50');
+                button.classList.add('text-gray-500');
+            });
+            
+            // アクティブなタブボタンを強調表示
+            const tabIdMap = {
+                'attendance': 'tabAttendance',
+                'shifts': 'tabShifts', 
+                'paidleaves': 'tabPaidLeaves',
+                'reports': 'tabReports',
+                'admin': 'tabAdmin'
+            };
+            
+            const activeButton = document.getElementById(tabIdMap[tabName]);
+            if (activeButton) {
+                activeButton.classList.add('active', 'text-blue-600', 'bg-blue-50');
+                activeButton.classList.remove('text-gray-500');
+            }
+            
+            // タブコンテンツの表示/非表示
+            document.querySelectorAll('.tab-content').forEach(content => {
+                content.style.display = 'none';
+            });
+            
+            const contentIdMap = {
+                'attendance': 'tabContentAttendance',
+                'shifts': 'tabContentShifts',
+                'paidleaves': 'tabContentPaidLeaves', 
+                'reports': 'tabContentReports',
+                'admin': 'tabContentAdmin'
+            };
+            
+            const activeContent = document.getElementById(contentIdMap[tabName]);
+            if (activeContent) {
+                activeContent.style.display = 'block';
+                console.log(`Tab content displayed: ${contentIdMap[tabName]}`);
+                
+                // タブ切り替え時にデータを読み込み
+                this.loadTabData(tabName);
+            } else {
+                console.error(`Tab content not found: ${contentIdMap[tabName]}`);
+            }
+            
+            this.currentTab = tabName;
+        } catch (error) {
+            console.error('Error switching tabs:', error);
+        }
+    }
+    
+    async loadEmployees() {
+        try {
+            const response = await axios.get('/api/employees', {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            this.employees = response.data.employees;
+            
+            // メイン社員選択
+            const select = document.getElementById('employeeSelect');
+            if (select) {
+                select.innerHTML = '<option value="">社員を選択してください</option>';
+                
+                this.employees.forEach(emp => {
+                    const option = document.createElement('option');
+                    option.value = emp.id;
+                    option.textContent = emp.name;
+                    select.appendChild(option);
+                });
+            }
+            
+            // シフト管理の社員選択
+            this.updateShiftEmployeeSelect();
+            
+            // 有給管理の社員選択
+            this.updateLeaveEmployeeSelect();
+            
+            // レポートの社員選択
+            this.updateReportEmployeeSelect();
+            
+        } catch (error) {
+            console.error('Error loading employees:', error);
+            this.showMessage('社員一覧の取得に失敗しました', 'error');
+        }
+    }
+    
+    async loadConstraints() {
+        if (!this.selectedEmployeeId) return;
+        
+        try {
+            const response = await axios.get(`/api/business-constraints/${this.selectedEmployeeId}`, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const constraints = response.data.constraints;
+            this.displayConstraints(constraints);
+        } catch (error) {
+            console.error('制約チェックエラー:', error);
+        }
+    }
+    
+    displayConstraints(constraints) {
+        const section = document.getElementById('constraintsSection');
+        const content = document.getElementById('constraintsContent');
+        
+        if (!section || !content) return;
+        
+        let html = '<div class="space-y-4">';
+        
+        // 連続勤務チェック
+        const consecutive = constraints.consecutive_work_days;
+        const consecutiveColor = consecutive.status === 'violation' ? 'text-red-600' : 
+                                consecutive.status === 'warning' ? 'text-yellow-600' : 'text-green-600';
+        
+        html += `
+            <div class="p-4 border rounded-lg ${consecutive.status === 'violation' ? 'border-red-200 bg-red-50' : 
+                                                consecutive.status === 'warning' ? 'border-yellow-200 bg-yellow-50' : 'border-green-200 bg-green-50'}">
+                <div class="flex items-center mb-2">
+                    <i class="fas fa-calendar-week mr-2 ${consecutiveColor}"></i>
+                    <span class="font-medium">連続勤務日数</span>
+                </div>
+                <p class="${consecutiveColor}">${consecutive.message}</p>
+                <p class="text-sm text-gray-600 mt-1">現在: ${consecutive.current}日 / 制限: ${consecutive.limit}日</p>
+            </div>
+        `;
+        
+        // 月間休日チェック
+        const monthly = constraints.monthly_rest_days;
+        const monthlyColor = monthly.status === 'warning' ? 'text-yellow-600' : 'text-green-600';
+        
+        html += `
+            <div class="p-4 border rounded-lg ${monthly.status === 'warning' ? 'border-yellow-200 bg-yellow-50' : 'border-green-200 bg-green-50'}">
+                <div class="flex items-center mb-2">
+                    <i class="fas fa-calendar-day mr-2 ${monthlyColor}"></i>
+                    <span class="font-medium">月間休日数</span>
+                </div>
+                <p class="${monthlyColor}">${monthly.message}</p>
+                <p class="text-sm text-gray-600 mt-1">勤務: ${monthly.current_work_days}日 / 休日: ${monthly.current_rest_days}日</p>
+            </div>
+        `;
+        
+        // 有給取得状況
+        const paidLeave = constraints.paid_leaves;
+        const paidLeaveColor = paidLeave.status === 'warning' ? 'text-yellow-600' : 'text-green-600';
+        
+        html += `
+            <div class="p-4 border rounded-lg ${paidLeave.status === 'warning' ? 'border-yellow-200 bg-yellow-50' : 'border-green-200 bg-green-50'}">
+                <div class="flex items-center mb-2">
+                    <i class="fas fa-umbrella-beach mr-2 ${paidLeaveColor}"></i>
+                    <span class="font-medium">有給取得状況</span>
+                </div>
+                <p class="${paidLeaveColor}">${paidLeave.message}</p>
+                <p class="text-sm text-gray-600 mt-1">取得済み: ${paidLeave.taken}日 / 残り: ${paidLeave.remaining}日</p>
+            </div>
+        `;
+        
+        html += '</div>';
+        content.innerHTML = html;
+        section.style.display = 'block';
+    }
+    
+    hideConstraints() {
+        const section = document.getElementById('constraintsSection');
+        if (section) {
+            section.style.display = 'none';
+        }
+    }
+    
+    async loadTodayStatus() {
+        try {
+            const response = await axios.get('/api/attendance/today/all', {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const todayAttendance = response.data.today_attendance;
+            this.displayTodayStatus(todayAttendance);
+        } catch (error) {
+            console.error('今日の勤怠状況取得エラー:', error);
+        }
+    }
+    
+    displayTodayStatus(attendance) {
+        const container = document.getElementById('todayStatus');
+        if (!container) return;
+        
+        let html = `
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h3 class="text-xl font-bold text-gray-800 mb-4">
+                    <i class="fas fa-users mr-2"></i>
+                    全社員の今日の勤怠状況 (${new Date().toLocaleDateString('ja-JP')})
+                </h3>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">社員名</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">出勤</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">退勤</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">休憩</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">状態</th>
+                            </tr>
+                        </thead>
+                        <tbody class="bg-white divide-y divide-gray-200">
+        `;
+        
+        attendance.forEach(emp => {
+            const clockIn = emp.clock_in_time ? new Date(emp.clock_in_time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '-';
+            const clockOut = emp.clock_out_time ? new Date(emp.clock_out_time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '-';
+            
+            let breakStatus = '-';
+            if (emp.break_start_time && emp.break_end_time) {
+                breakStatus = '終了';
+            } else if (emp.break_start_time) {
+                breakStatus = '休憩中';
+            }
+            
+            let status = '未出勤';
+            let statusColor = 'text-gray-600';
+            
+            if (emp.clock_out_time) {
+                status = '退勤済み';
+                statusColor = 'text-blue-600';
+            } else if (emp.break_start_time && !emp.break_end_time) {
+                status = '休憩中';
+                statusColor = 'text-yellow-600';
+            } else if (emp.clock_in_time) {
+                status = '勤務中';
+                statusColor = 'text-green-600';
+            }
+            
+            html += `
+                <tr>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${emp.name}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${clockIn}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${clockOut}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${breakStatus}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium ${statusColor}">${status}</td>
+                </tr>
+            `;
+        });
+        
+        html += `
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        `;
+        
+        container.innerHTML = html;
+    }
+    
+    async loadAttendanceRecords() {
+        try {
+            let url = `/api/attendance?month=${this.currentMonth}`;
+            if (this.selectedEmployeeId) {
+                url += `&employee_id=${this.selectedEmployeeId}`;
+            }
+            
+            const response = await axios.get(url, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const records = response.data.records;
+            this.displayAttendanceRecords(records);
+        } catch (error) {
+            console.error('勤怠記録取得エラー:', error);
+        }
+    }
+    
+    displayAttendanceRecords(records) {
+        const container = document.getElementById('attendanceRecords');
+        if (!container) return;
+        
+        let html = `
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="text-xl font-bold text-gray-800">
+                        <i class="fas fa-list mr-2"></i>
+                        勤怠記録履歴 (${this.currentMonth})
+                    </h3>
+                    <div class="flex items-center space-x-2">
+                        <label class="text-sm font-medium text-gray-700">月を選択:</label>
+                        <input type="month" id="monthSelector" value="${this.currentMonth}" 
+                               class="px-3 py-1 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500">
+                    </div>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">日付</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">社員名</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">出勤</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">退勤</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">休憩</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">勤務時間</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">残業</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody class="bg-white divide-y divide-gray-200">
+        `;
+        
+        if (records.length === 0) {
+            html += `
+                <tr>
+                    <td colspan="8" class="px-6 py-4 text-center text-gray-500">記録がありません</td>
+                </tr>
+            `;
+        } else {
+            records.forEach(record => {
+                const workHours = Math.floor(record.work_minutes / 60) + ':' + String(record.work_minutes % 60).padStart(2, '0');
+                const overtimeHours = Math.floor(record.overtime_minutes / 60) + ':' + String(record.overtime_minutes % 60).padStart(2, '0');
+                const breakHours = Math.floor(record.break_minutes / 60) + ':' + String(record.break_minutes % 60).padStart(2, '0');
+                
+                html += `
+                    <tr>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.date}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${record.employee_name}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.start_time || '-'}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.end_time || '-'}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${breakHours}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${workHours}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${overtimeHours}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                            <div class="flex space-x-2">
+                                <button onclick="adminApp.editRecord(${record.id})" 
+                                        class="text-blue-600 hover:text-blue-800">
+                                    <i class="fas fa-edit"></i> 編集
+                                </button>
+                                <button onclick="adminApp.deleteRecord(${record.id})" 
+                                        class="text-red-600 hover:text-red-800">
+                                    <i class="fas fa-trash"></i> 削除
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            });
+        }
+        
+        html += `
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        `;
+        
+        container.innerHTML = html;
+        
+        // 月選択のイベントリスナーを再設定
+        const monthSelector = document.getElementById('monthSelector');
+        if (monthSelector) {
+            monthSelector.addEventListener('change', (e) => {
+                this.currentMonth = e.target.value;
+                this.loadAttendanceRecords();
+            });
+        }
+    }
+    
+    async editRecord(recordId) {
+        try {
+            // 現在の記録を取得
+            const response = await axios.get(`/api/attendance?month=${this.currentMonth}`, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const record = response.data.records.find(r => r.id === recordId);
+            if (!record) {
+                this.showMessage('記録が見つかりません', 'error');
+                return;
+            }
+            
+            // モーダルにデータを設定
+            document.getElementById('editRecordId').value = recordId;
+            
+            // 日付と時刻を結合してdatetime-local形式に変換
+            if (record.start_time) {
+                document.getElementById('editClockIn').value = record.date + 'T' + record.start_time;
+            }
+            if (record.end_time) {
+                document.getElementById('editClockOut').value = record.date + 'T' + record.end_time;
+            }
+            
+            document.getElementById('editBreakMinutes').value = record.break_minutes || 0;
+            document.getElementById('editOvertimeMinutes').value = record.overtime_minutes || 0;
+            document.getElementById('editNotes').value = record.notes || '';
+            document.getElementById('editReason').value = '';
+            
+            // モーダルを表示
+            document.getElementById('editModal').classList.remove('hidden');
+        } catch (error) {
+            console.error('編集準備エラー:', error);
+            this.showMessage('編集の準備に失敗しました', 'error');
+        }
+    }
+    
+    async saveEdit(e) {
+        e.preventDefault();
+        
+        const recordId = document.getElementById('editRecordId').value;
+        const clockIn = document.getElementById('editClockIn').value;
+        const clockOut = document.getElementById('editClockOut').value;
+        const breakStart = document.getElementById('editBreakStart').value;
+        const breakEnd = document.getElementById('editBreakEnd').value;
+        const breakMinutes = parseInt(document.getElementById('editBreakMinutes').value) || 0;
+        const overtimeMinutes = parseInt(document.getElementById('editOvertimeMinutes').value) || 0;
+        const notes = document.getElementById('editNotes').value;
+        const reason = document.getElementById('editReason').value;
+        
+        // 勤務時間を再計算
+        let workMinutes = 0;
+        if (clockIn && clockOut) {
+            const startTime = new Date(clockIn);
+            const endTime = new Date(clockOut);
+            workMinutes = Math.floor((endTime - startTime) / (1000 * 60)) - breakMinutes;
+        }
+        
+        const updateData = {
+            clock_in_time: clockIn || null,
+            clock_out_time: clockOut || null,
+            break_start_time: breakStart || null,
+            break_end_time: breakEnd || null,
+            break_minutes: breakMinutes,
+            work_minutes: workMinutes,
+            overtime_minutes: overtimeMinutes,
+            notes: notes,
+            modification_reason: reason
+        };
+        
+        try {
+            await axios.put(`/api/admin/attendance/${recordId}`, updateData, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            this.showMessage('勤怠記録を更新しました', 'success');
+            this.closeEditModal();
+            await this.loadAttendanceRecords();
+        } catch (error) {
+            console.error('更新エラー:', error);
+            this.showMessage(error.response?.data?.error || '更新に失敗しました', 'error');
+        }
+    }
+    
+    async deleteRecord(recordId) {
+        if (!confirm('この勤怠記録を削除しますか？この操作は元に戻せません。')) {
+            return;
+        }
+        
+        const reason = prompt('削除理由を入力してください:');
+        if (!reason) {
+            return;
+        }
+        
+        try {
+            await axios.delete(`/api/admin/attendance/${recordId}`, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` },
+                data: { reason }
+            });
+            
+            this.showMessage('勤怠記録を削除しました', 'success');
+            await this.loadAttendanceRecords();
+        } catch (error) {
+            console.error('削除エラー:', error);
+            this.showMessage(error.response?.data?.error || '削除に失敗しました', 'error');
+        }
+    }
+    
+    closeEditModal() {
+        const modal = document.getElementById('editModal');
+        const form = document.getElementById('editForm');
+        if (modal) modal.classList.add('hidden');
+        if (form) form.reset();
+    }
+    
+    async clockIn() {
+        if (!this.selectedEmployeeId) {
+            this.showMessage('社員を選択してください', 'error');
+            return;
+        }
+        
+        const location = document.getElementById('locationSelect')?.value || '本社';
+        const isHolidayWork = document.getElementById('holidayWorkCheckbox')?.checked || false;
+        
+        try {
+            const response = await axios.post('/api/attendance/clock-in', {
+                employee_id: this.selectedEmployeeId,
+                location,
+                is_holiday_work: isHolidayWork,
+                client_time: new Date().toISOString() // クライアント時間を送信
+            }, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            this.showMessage(response.data.message, response.data.warning ? 'warning' : 'success');
+            await this.loadTodayStatus();
+            await this.loadAttendanceRecords();
+            await this.loadConstraints();
+        } catch (error) {
+            this.showMessage(error.response?.data?.error || '出勤打刻に失敗しました', 'error');
+        }
+    }
+    
+    async clockOut() {
+        if (!this.selectedEmployeeId) {
+            this.showMessage('社員を選択してください', 'error');
+            return;
+        }
+        
+        try {
+            const response = await axios.post('/api/attendance/clock-out', {
+                employee_id: this.selectedEmployeeId,
+                client_time: new Date().toISOString() // クライアント時間を送信
+            }, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            this.showMessage(response.data.message, 'success');
+            await this.loadTodayStatus();
+            await this.loadAttendanceRecords();
+        } catch (error) {
+            this.showMessage(error.response?.data?.error || '退勤打刻に失敗しました', 'error');
+        }
+    }
+    
+    async breakStart() {
+        if (!this.selectedEmployeeId) {
+            this.showMessage('社員を選択してください', 'error');
+            return;
+        }
+        
+        try {
+            const response = await axios.post('/api/attendance/break-start', {
+                employee_id: this.selectedEmployeeId,
+                client_time: new Date().toISOString() // クライアント時間を送信
+            }, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            this.showMessage(response.data.message, 'success');
+            await this.loadTodayStatus();
+        } catch (error) {
+            this.showMessage(error.response?.data?.error || '休憩開始に失敗しました', 'error');
+        }
+    }
+    
+    async breakEnd() {
+        if (!this.selectedEmployeeId) {
+            this.showMessage('社員を選択してください', 'error');
+            return;
+        }
+        
+        try {
+            const response = await axios.post('/api/attendance/break-end', {
+                employee_id: this.selectedEmployeeId,
+                client_time: new Date().toISOString() // クライアント時間を送信
+            }, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            this.showMessage(response.data.message, 'success');
+            await this.loadTodayStatus();
+            await this.loadAttendanceRecords();
+        } catch (error) {
+            this.showMessage(error.response?.data?.error || '休憩終了に失敗しました', 'error');
+        }
+    }
+    
+    async backup(type) {
+        try {
+            const response = await axios.get(`/api/admin/backup/${type}`, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const data = response.data;
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `attendance-backup-${type}-${new Date().toISOString().slice(0, 10)}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            
+            this.showMessage('バックアップを作成しました', 'success');
+        } catch (error) {
+            this.showMessage('バックアップの作成に失敗しました', 'error');
+        }
+    }
+    
+    async importData() {
+        const fileInput = document.getElementById('importFileInput');
+        const file = fileInput?.files[0];
+        
+        if (!file) {
+            this.showMessage('ファイルを選択してください', 'error');
+            return;
+        }
+        
+        try {
+            const text = await file.text();
+            const data = JSON.parse(text);
+            
+            const response = await axios.post('/api/admin/import', data, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            this.showMessage(response.data.message, 'success');
+            await this.loadEmployees();
+            await this.loadAttendanceRecords();
+            await this.loadSystemInfo();
+        } catch (error) {
+            this.showMessage('インポートに失敗しました', 'error');
+        }
+    }
+    
+    async resetData(type) {
+        const typeNames = {
+            'attendance': '勤怠記録',
+            'paid-leaves': '有給記録',
+            'shifts': 'シフト記録'
+        };
+        
+        if (!confirm(`${typeNames[type]}をすべて削除しますか？この操作は元に戻せません。`)) {
+            return;
+        }
+        
+        try {
+            const response = await axios.post(`/api/admin/reset/${type}`, {}, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            this.showMessage(response.data.message, 'success');
+            await this.loadAttendanceRecords();
+            await this.loadSystemInfo();
+        } catch (error) {
+            this.showMessage('リセットに失敗しました', 'error');
+        }
+    }
+    
+    async loadSystemInfo() {
+        try {
+            const response = await axios.get('/api/admin/stats', {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const stats = response.data;
+            const elements = {
+                'employeeCount': stats.employees,
+                'attendanceCount': stats.attendance_records,
+                'paidLeaveCount': stats.paid_leaves,
+                'shiftCount': stats.shifts
+            };
+            
+            Object.entries(elements).forEach(([id, value]) => {
+                const element = document.getElementById(id);
+                if (element) element.textContent = value;
+            });
+        } catch (error) {
+            console.error('システム情報取得エラー:', error);
+        }
+    }
+    
+    setupQRCodeButton() {
+        // QRコード生成ボタンを管理タブに動的に追加
+        setTimeout(() => {
+            const adminTab = document.getElementById('tabContentAdmin');
+            if (adminTab && !document.getElementById('generateQRBtn')) {
+                const qrSection = document.createElement('div');
+                qrSection.className = 'bg-white rounded-lg shadow-md p-6 col-span-full';
+                qrSection.innerHTML = `
+                    <h2 class="text-xl font-bold text-gray-800 mb-4">
+                        <i class="fas fa-qrcode mr-2 text-indigo-600"></i>
+                        QRコード生成
+                    </h2>
+                    <p class="text-gray-600 mb-4">従業員用の打刻ページへのQRコードを生成します。</p>
+                    <div class="space-y-4">
+                        <button id="generateQRBtn" class="w-full px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700 transition-colors">
+                            <i class="fas fa-qrcode mr-2"></i>
+                            従業員用QRコードを生成
+                        </button>
+                        <div id="qrCodeContainer" class="text-center hidden">
+                            <div class="border border-gray-300 rounded-lg p-4 inline-block bg-white">
+                                <div id="qrCode"></div>
+                                <p class="text-sm text-gray-600 mt-2">従業員用打刻ページ</p>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                
+                const gridContainer = adminTab.querySelector('.grid');
+                if (gridContainer) {
+                    gridContainer.appendChild(qrSection);
+                    
+                    // QRコード生成イベント
+                    const generateBtn = document.getElementById('generateQRBtn');
+                    if (generateBtn) {
+                        generateBtn.addEventListener('click', () => {
+                            this.generateQRCode();
+                        });
+                    }
+                }
+            }
+        }, 2000);
+    }
+    
+    generateQRCode() {
+        const qrContainer = document.getElementById('qrCode');
+        const qrCodeContainer = document.getElementById('qrCodeContainer');
+        
+        if (!qrContainer || !qrCodeContainer) return;
+        
+        // 現在のページのURLを基に従業員ページのURLを生成
+        const currentUrl = window.location.origin;
+        const employeeUrl = currentUrl + '/employee';
+        
+        // 既存のQRコードをクリア
+        qrContainer.innerHTML = '';
+        
+        // QRコード用のGoogle Chart APIを使用
+        const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(employeeUrl)}`;
+        const img = document.createElement('img');
+        img.src = qrUrl;
+        img.alt = 'Employee Login QR Code';
+        img.className = 'max-w-full h-auto';
+        qrContainer.appendChild(img);
+        
+        // URL表示も追加
+        const urlDisplay = document.createElement('div');
+        urlDisplay.className = 'mt-4 p-3 bg-gray-100 rounded text-sm';
+        urlDisplay.innerHTML = `
+            <p class="font-medium text-gray-700 mb-2">従業員用URL:</p>
+            <a href="${employeeUrl}" target="_blank" class="text-blue-600 hover:text-blue-800 break-all">
+                ${employeeUrl}
+            </a>
+        `;
+        qrContainer.appendChild(urlDisplay);
+        
+        qrCodeContainer.classList.remove('hidden');
+        this.showMessage('QRコードを生成しました', 'success');
+    }
+    
+    async logout() {
+        try {
+            await axios.post('/api/auth/logout', {}, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+        } catch (error) {
+            console.error('ログアウトエラー:', error);
+        }
+        
+        localStorage.removeItem('session_token');
+        localStorage.removeItem('user');
+        window.location.href = '/';
+    }
+    
+    setupNewTabButtons() {
+        // シフト管理のイベントリスナー
+        this.setupShiftEvents();
+        
+        // 有給管理のイベントリスナー
+        this.setupPaidLeaveEvents();
+        
+        // レポート生成のイベントリスナー
+        this.setupReportEvents();
+    }
+    
+    setupShiftEvents() {
+        // シフトフォームの送信
+        const shiftForm = document.getElementById('shiftForm');
+        if (shiftForm) {
+            shiftForm.addEventListener('submit', (e) => {
+                e.preventDefault();
+                this.submitShift();
+            });
+        }
+        
+        // シフト月選択
+        const shiftMonthSelector = document.getElementById('shiftMonthSelector');
+        if (shiftMonthSelector) {
+            shiftMonthSelector.value = new Date().toISOString().slice(0, 7);
+            shiftMonthSelector.addEventListener('change', (e) => {
+                this.loadShifts(e.target.value);
+            });
+        }
+    }
+    
+    setupPaidLeaveEvents() {
+        // 有給申請フォームの送信
+        const paidLeaveForm = document.getElementById('paidLeaveForm');
+        if (paidLeaveForm) {
+            paidLeaveForm.addEventListener('submit', (e) => {
+                e.preventDefault();
+                this.submitPaidLeave();
+            });
+        }
+        
+        // 有給社員選択変更
+        const leaveEmployeeSelect = document.getElementById('leaveEmployeeSelect');
+        if (leaveEmployeeSelect) {
+            leaveEmployeeSelect.addEventListener('change', (e) => {
+                this.loadPaidLeaveBalance(e.target.value);
+            });
+        }
+        
+        // 有給年度選択
+        const leaveYearSelector = document.getElementById('leaveYearSelector');
+        if (leaveYearSelector) {
+            leaveYearSelector.addEventListener('change', (e) => {
+                this.loadPaidLeaves(e.target.value);
+            });
+        }
+    }
+    
+    setupReportEvents() {
+        // レポート生成ボタン
+        const generateReportBtn = document.getElementById('generateReportBtn');
+        if (generateReportBtn) {
+            generateReportBtn.addEventListener('click', () => {
+                this.generateReport();
+            });
+        }
+        
+        // CSVエクスポートボタン
+        const exportReportBtn = document.getElementById('exportReportBtn');
+        if (exportReportBtn) {
+            exportReportBtn.addEventListener('click', () => {
+                this.exportReportCSV();
+            });
+        }
+        
+        // レポート月の初期値設定
+        const reportMonth = document.getElementById('reportMonth');
+        if (reportMonth) {
+            reportMonth.value = new Date().toISOString().slice(0, 7);
+        }
+    }
+    
+    // ===== シフト管理機能 =====
+    
+    updateShiftEmployeeSelect() {
+        const select = document.getElementById('shiftEmployeeSelect');
+        if (select && this.employees) {
+            select.innerHTML = '<option value="">社員を選択してください</option>';
+            
+            this.employees.forEach(emp => {
+                const option = document.createElement('option');
+                option.value = emp.id;
+                option.textContent = emp.name;
+                select.appendChild(option);
+            });
+        }
+    }
+    
+    async submitShift() {
+        try {
+            const employeeId = document.getElementById('shiftEmployeeSelect').value;
+            const date = document.getElementById('shiftDate').value;
+            const shiftType = document.getElementById('shiftType').value;
+            const clientName = document.getElementById('clientName').value;
+            const isDriver = document.getElementById('isDriver').checked;
+            const isSc = document.getElementById('isSc').checked;
+            const notes = document.getElementById('shiftNotes').value;
+            
+            if (!employeeId || !date || !shiftType) {
+                this.showMessage('必須項目を入力してください', 'error');
+                return;
+            }
+            
+            const shiftData = {
+                employee_id: parseInt(employeeId),
+                date,
+                shift_type: shiftType,
+                client_name: clientName,
+                is_driver: isDriver,
+                is_sc: isSc,
+                notes
+            };
+            
+            const response = await axios.post('/api/shifts', shiftData, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            this.showMessage(response.data.message, 'success');
+            
+            // フォームリセット
+            document.getElementById('shiftForm').reset();
+            
+            // シフト一覧を再読み込み
+            const currentMonth = document.getElementById('shiftMonthSelector').value;
+            await this.loadShifts(currentMonth);
+            
+        } catch (error) {
+            console.error('Shift submission error:', error);
+            this.showMessage(error.response?.data?.error || 'シフトの保存に失敗しました', 'error');
+        }
+    }
+    
+    async loadShifts(month) {
+        try {
+            const response = await axios.get(`/api/shifts?month=${month}`, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const shifts = response.data.shifts;
+            this.displayShifts(shifts);
+            
+        } catch (error) {
+            console.error('Error loading shifts:', error);
+            this.showMessage('シフト一覧の取得に失敗しました', 'error');
+        }
+    }
+    
+    displayShifts(shifts) {
+        const container = document.getElementById('shiftsTable');
+        if (!container) return;
+        
+        let html = `
+            <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-gray-50">
+                    <tr>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">日付</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">社員名</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">シフト種別</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">クライアント</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">役割</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">備考</th>
+                    </tr>
+                </thead>
+                <tbody class="bg-white divide-y divide-gray-200">
+        `;
+        
+        if (shifts.length === 0) {
+            html += `
+                <tr>
+                    <td colspan="6" class="px-6 py-4 text-center text-gray-500">シフトがありません</td>
+                </tr>
+            `;
+        } else {
+            shifts.forEach(shift => {
+                const shiftTypeText = {
+                    'work': '勤務',
+                    'rest': '休日',
+                    'paid_leave': '有給'
+                }[shift.shift_type] || shift.shift_type;
+                
+                let roles = [];
+                if (shift.is_driver) roles.push('ドライバー');
+                if (shift.is_sc) roles.push('助手');
+                const roleText = roles.length > 0 ? roles.join(', ') : '-';
+                
+                html += `
+                    <tr>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${shift.date}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${shift.employee_name}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${shiftTypeText}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${shift.client_name || '-'}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${roleText}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${shift.notes || '-'}</td>
+                    </tr>
+                `;
+            });
+        }
+        
+        html += `
+                </tbody>
+            </table>
+        `;
+        
+        container.innerHTML = html;
+    }
+    
+    // ===== 有給管理機能 =====
+    
+    updateLeaveEmployeeSelect() {
+        const select = document.getElementById('leaveEmployeeSelect');
+        if (select && this.employees) {
+            select.innerHTML = '<option value="">社員を選択してください</option>';
+            
+            this.employees.forEach(emp => {
+                const option = document.createElement('option');
+                option.value = emp.id;
+                option.textContent = emp.name;
+                select.appendChild(option);
+            });
+        }
+    }
+    
+    async loadPaidLeaveBalance(employeeId) {
+        if (!employeeId) {
+            document.getElementById('leaveBalanceDisplay').style.display = 'none';
+            return;
+        }
+        
+        try {
+            const year = new Date().getFullYear();
+            const response = await axios.get(`/api/paid-leaves/balance/${employeeId}?year=${year}`, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const balance = response.data;
+            document.getElementById('remainingLeaves').textContent = balance.remaining || 5;
+            document.getElementById('usedLeaves').textContent = balance.used || 0;
+            document.getElementById('leaveBalanceDisplay').style.display = 'block';
+            
+        } catch (error) {
+            console.error('Error loading paid leave balance:', error);
+            document.getElementById('leaveBalanceDisplay').style.display = 'none';
+        }
+    }
+    
+    async submitPaidLeave() {
+        try {
+            const employeeId = document.getElementById('leaveEmployeeSelect').value;
+            const startDate = document.getElementById('leaveStartDate').value;
+            const endDate = document.getElementById('leaveEndDate').value;
+            const reason = document.getElementById('leaveReason').value;
+            
+            if (!employeeId || !startDate || !endDate || !reason) {
+                this.showMessage('すべての項目を入力してください', 'error');
+                return;
+            }
+            
+            const leaveData = {
+                employee_id: parseInt(employeeId),
+                leave_date: startDate, // APIは1日分の申請のため
+                reason
+            };
+            
+            const response = await axios.post('/api/paid-leaves/request', leaveData, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            this.showMessage(response.data.message, 'success');
+            
+            // フォームリセット
+            document.getElementById('paidLeaveForm').reset();
+            document.getElementById('leaveBalanceDisplay').style.display = 'none';
+            
+            // 有給履歴を再読み込み
+            const currentYear = document.getElementById('leaveYearSelector').value;
+            await this.loadPaidLeaves(currentYear);
+            
+        } catch (error) {
+            console.error('Paid leave submission error:', error);
+            this.showMessage(error.response?.data?.error || '有給申請に失敗しました', 'error');
+        }
+    }
+    
+    async loadPaidLeaves(year) {
+        try {
+            const response = await axios.get(`/api/paid-leaves?year=${year}`, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const leaves = response.data.paid_leaves;
+            this.displayPaidLeaves(leaves);
+            
+        } catch (error) {
+            console.error('Error loading paid leaves:', error);
+            this.showMessage('有給履歴の取得に失敗しました', 'error');
+        }
+    }
+    
+    displayPaidLeaves(leaves) {
+        const container = document.getElementById('paidLeavesTable');
+        if (!container) return;
+        
+        let html = `
+            <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-gray-50">
+                    <tr>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">社員名</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">開始日</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">終了日</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">日数</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">理由</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">申請日</th>
+                    </tr>
+                </thead>
+                <tbody class="bg-white divide-y divide-gray-200">
+        `;
+        
+        if (leaves.length === 0) {
+            html += `
+                <tr>
+                    <td colspan="6" class="px-6 py-4 text-center text-gray-500">有給申請がありません</td>
+                </tr>
+            `;
+        } else {
+            leaves.forEach(leave => {
+                html += `
+                    <tr>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${leave.employee_name}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${leave.start_date}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${leave.end_date}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${leave.days}日</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${leave.reason}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${new Date(leave.created_at).toLocaleDateString('ja-JP')}</td>
+                    </tr>
+                `;
+            });
+        }
+        
+        html += `
+                </tbody>
+            </table>
+        `;
+        
+        container.innerHTML = html;
+    }
+    
+    // ===== レポート生成機能 =====
+    
+    updateReportEmployeeSelect() {
+        const select = document.getElementById('reportEmployeeSelect');
+        if (select && this.employees) {
+            select.innerHTML = '<option value="">社員を選択してください</option>';
+            
+            this.employees.forEach(emp => {
+                const option = document.createElement('option');
+                option.value = emp.id;
+                option.textContent = emp.name;
+                select.appendChild(option);
+            });
+        }
+    }
+    
+    async generateReport() {
+        try {
+            const employeeId = document.getElementById('reportEmployeeSelect').value;
+            const month = document.getElementById('reportMonth').value;
+            
+            if (!employeeId || !month) {
+                this.showMessage('社員と対象月を選択してください', 'error');
+                return;
+            }
+            
+            const response = await axios.get(`/api/reports/monthly/${employeeId}?month=${month}`, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const report = response.data;
+            this.displayReport(report);
+            
+        } catch (error) {
+            console.error('Error generating report:', error);
+            this.showMessage('レポート生成に失敗しました', 'error');
+        }
+    }
+    
+    displayReport(report) {
+        // 統計サマリーの表示
+        document.getElementById('totalWorkDays').textContent = report.summary.total_work_days;
+        document.getElementById('totalWorkHours').textContent = Math.floor(report.summary.total_work_minutes / 60) + 'h';
+        document.getElementById('totalOvertimeHours').textContent = Math.floor(report.summary.total_overtime_minutes / 60) + 'h';
+        document.getElementById('totalPaidLeaves').textContent = report.summary.paid_leaves_taken;
+        
+        document.getElementById('reportSummary').style.display = 'grid';
+        
+        // 詳細テーブルの表示
+        const container = document.getElementById('reportTable');
+        if (!container) return;
+        
+        let html = `
+            <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-gray-50">
+                    <tr>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">日付</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">出勤</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">退勤</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">勤務時間</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">残業時間</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">備考</th>
+                    </tr>
+                </thead>
+                <tbody class="bg-white divide-y divide-gray-200">
+        `;
+        
+        if (report.attendance.length === 0) {
+            html += `
+                <tr>
+                    <td colspan="6" class="px-6 py-4 text-center text-gray-500">記録がありません</td>
+                </tr>
+            `;
+        } else {
+            report.attendance.forEach(record => {
+                const workHours = Math.floor(record.work_minutes / 60) + ':' + String(record.work_minutes % 60).padStart(2, '0');
+                const overtimeHours = Math.floor(record.overtime_minutes / 60) + ':' + String(record.overtime_minutes % 60).padStart(2, '0');
+                
+                html += `
+                    <tr>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.date}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.start_time || '-'}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.end_time || '-'}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${workHours}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${overtimeHours}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.notes || '-'}</td>
+                    </tr>
+                `;
+            });
+        }
+        
+        html += `
+                </tbody>
+            </table>
+        `;
+        
+        container.innerHTML = html;
+        document.getElementById('reportDetails').style.display = 'block';
+        
+        // レポートデータを保存（CSV出力用）
+        this.currentReport = report;
+    }
+    
+    exportReportCSV() {
+        if (!this.currentReport) {
+            this.showMessage('エクスポートするレポートがありません', 'error');
+            return;
+        }
+        
+        const report = this.currentReport;
+        let csv = 'Date,Start Time,End Time,Work Hours,Overtime Hours,Notes\n';
+        
+        report.attendance.forEach(record => {
+            const workHours = Math.floor(record.work_minutes / 60) + ':' + String(record.work_minutes % 60).padStart(2, '0');
+            const overtimeHours = Math.floor(record.overtime_minutes / 60) + ':' + String(record.overtime_minutes % 60).padStart(2, '0');
+            
+            csv += `${record.date},${record.start_time || ''},${record.end_time || ''},${workHours},${overtimeHours},"${record.notes || ''}"\n`;
+        });
+        
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `attendance-report-${report.employee_id}-${new Date().toISOString().slice(0, 7)}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        
+        this.showMessage('CSVファイルをエクスポートしました', 'success');
+    }
+    
+    // ===== TKC給与エクスポート機能 =====
+    
+    async previewTkcData() {
+        try {
+            const month = document.getElementById('tkcExportMonth').value || new Date().toISOString().slice(0, 7);
+            const employeeType = document.getElementById('tkcEmployeeType').value;
+            
+            const response = await axios.get(`/api/export/tkc/${employeeType}?month=${month}`, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const data = response.data;
+            this.showTkcPreview(data);
+            
+        } catch (error) {
+            console.error('TKC preview error:', error);
+            this.showMessage(error.response?.data?.error || 'データ確認に失敗しました', 'error');
+        }
+    }
+    
+    showTkcPreview(data) {
+        const modal = document.createElement('div');
+        modal.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50';
+        
+        const employeeTypeText = data.employee_type === 'employee' ? '従業員' : '雑給';
+        
+        modal.innerHTML = `
+            <div class="bg-white rounded-lg shadow-xl max-w-4xl w-full mx-4 max-h-[90vh] overflow-hidden">
+                <div class="px-6 py-4 border-b border-gray-200">
+                    <div class="flex justify-between items-center">
+                        <h3 class="text-lg font-medium">TKCデータ確認 (${employeeTypeText} - ${data.month})</h3>
+                        <button id="closeTkcPreview" class="text-gray-400 hover:text-gray-600">
+                            <i class="fas fa-times text-xl"></i>
+                        </button>
+                    </div>
+                    <p class="text-sm text-gray-600 mt-1">対象件数: ${data.count}件</p>
+                </div>
+                <div class="p-6 overflow-y-auto max-h-[70vh]">
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-gray-200 text-xs">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="px-2 py-2 text-left font-medium text-gray-500">社員番号</th>
+                                    <th class="px-2 py-2 text-left font-medium text-gray-500">氏名</th>
+                                    <th class="px-2 py-2 text-left font-medium text-gray-500">平日出勤</th>
+                                    <th class="px-2 py-2 text-left font-medium text-gray-500">休日出勤</th>
+                                    <th class="px-2 py-2 text-left font-medium text-gray-500">出勤時間</th>
+                                    <th class="px-2 py-2 text-left font-medium text-gray-500">時間外労働</th>
+                                    <th class="px-2 py-2 text-left font-medium text-gray-500">深夜労働</th>
+                                    <th class="px-2 py-2 text-left font-medium text-gray-500">有休日数</th>
+                                </tr>
+                            </thead>
+                            <tbody class="bg-white divide-y divide-gray-200">
+        `;
+        
+        data.data.forEach(record => {
+            modal.innerHTML += `
+                <tr>
+                    <td class="px-2 py-2 whitespace-nowrap">${record['社員番号(必須)']}</td>
+                    <td class="px-2 py-2 whitespace-nowrap">${record['社員氏名(ﾃﾝﾌﾟﾚｰﾄ項目)']}</td>
+                    <td class="px-2 py-2 whitespace-nowrap">${record['平日出勤']}</td>
+                    <td class="px-2 py-2 whitespace-nowrap">${record['休日出勤']}</td>
+                    <td class="px-2 py-2 whitespace-nowrap">${record['出勤時間']}</td>
+                    <td class="px-2 py-2 whitespace-nowrap">${record['時間外労働']}</td>
+                    <td class="px-2 py-2 whitespace-nowrap">${record['深夜労働']}</td>
+                    <td class="px-2 py-2 whitespace-nowrap">${record['有休日数']}</td>
+                </tr>
+            `;
+        });
+        
+        modal.innerHTML += `
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="px-6 py-4 border-t border-gray-200 flex justify-end space-x-3">
+                    <button id="closePreviewBtn" class="px-4 py-2 text-gray-600 hover:text-gray-800">
+                        閉じる
+                    </button>
+                </div>
+            </div>
+        `;
+        
+        document.body.appendChild(modal);
+        
+        // イベントリスナー設定
+        document.getElementById('closeTkcPreview').addEventListener('click', () => {
+            document.body.removeChild(modal);
+        });
+        document.getElementById('closePreviewBtn').addEventListener('click', () => {
+            document.body.removeChild(modal);
+        });
+        
+        // 背景クリックで閉じる
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) {
+                document.body.removeChild(modal);
+            }
+        });
+    }
+    
+    async exportTkcData() {
+        try {
+            const month = document.getElementById('tkcExportMonth').value || new Date().toISOString().slice(0, 7);
+            const employeeType = document.getElementById('tkcEmployeeType').value;
+            
+            // CSVダウンロードURL
+            const url = `/api/export/tkc/${employeeType}/csv?month=${month}`;
+            
+            // 新しいタブでCSVダウンロードを開始
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `tkc_export_${employeeType}_${month}.csv`;
+            link.style.display = 'none';
+            
+            // 認証ヘッダーを含むfetchを使用
+            const response = await fetch(url, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            if (!response.ok) {
+                throw new Error('エクスポートに失敗しました');
+            }
+            
+            // UTF-8 BOM付きCSVとしてblobを作成
+            const blob = await response.blob();
+            const downloadUrl = window.URL.createObjectURL(blob);
+            
+            // ダウンロードリンクにUTF-8指定を追加
+            link.setAttribute('download', filename);
+            link.href = downloadUrl;
+            
+            document.body.appendChild(link);
+            link.click();
+            
+            document.body.removeChild(link);
+            window.URL.revokeObjectURL(downloadUrl);
+            
+            this.showMessage('TKC CSVファイルをダウンロードしました（UTF-8 BOM付き）', 'success');
+            
+        } catch (error) {
+            console.error('TKC export error:', error);
+            this.showMessage('CSVエクスポートに失敗しました', 'error');
+        }
+    }
+    
+    initializeTkcExport() {
+        // TKCエクスポート月の初期値設定
+        setTimeout(() => {
+            const tkcExportMonth = document.getElementById('tkcExportMonth');
+            if (tkcExportMonth) {
+                tkcExportMonth.value = new Date().toISOString().slice(0, 7);
+            }
+        }, 100);
+    }
+    
+    // タブ切り替え時のデータ読み込み
+    async loadTabData(tabName) {
+        try {
+            switch (tabName) {
+                case 'shifts':
+                    const shiftMonth = document.getElementById('shiftMonthSelector')?.value || new Date().toISOString().slice(0, 7);
+                    await this.loadShifts(shiftMonth);
+                    break;
+                    
+                case 'paidleaves':
+                    const leaveYear = document.getElementById('leaveYearSelector')?.value || new Date().getFullYear().toString();
+                    await this.loadPaidLeaves(leaveYear);
+                    break;
+                    
+                case 'reports':
+                    // レポートタブは手動生成のため何もしない
+                    break;
+                    
+                case 'attendance':
+                    // 勤怠タブは既に初期化で読み込み済み
+                    break;
+                    
+                case 'admin':
+                    // 管理タブは既に初期化で読み込み済み
+                    break;
+            }
+        } catch (error) {
+            console.error(`Error loading ${tabName} tab data:`, error);
+        }
+    }
+    
+    showMessage(message, type = 'info') {
+        const messageArea = document.getElementById('messageArea');
+        if (!messageArea) return;
+        
+        const messageDiv = document.createElement('div');
+        
+        const bgColor = {
+            success: 'bg-green-100 border-green-400 text-green-700',
+            error: 'bg-red-100 border-red-400 text-red-700',
+            warning: 'bg-yellow-100 border-yellow-400 text-yellow-700',
+            info: 'bg-blue-100 border-blue-400 text-blue-700'
+        }[type];
+        
+        messageDiv.className = `p-4 border rounded-md mb-2 ${bgColor}`;
+        messageDiv.textContent = message;
+        
+        messageArea.appendChild(messageDiv);
+        
+        setTimeout(() => {
+            messageDiv.remove();
+        }, 5000);
+    }
+}
+
+// グローバルアクセス用
+let adminApp;
+
+// DOM読み込み完了後に初期化
+document.addEventListener('DOMContentLoaded', () => {
+    console.log('DOMContentLoaded event fired');
+    adminApp = new AdminApp();
+    // グローバルにアクセス可能にする
+    window.adminApp = adminApp;
+});
+
+// フォールバック：DOM読み込みが既に完了している場合
+if (document.readyState !== 'loading') {
+    console.log('DOM already loaded, initializing immediately');
+    adminApp = new AdminApp();
+    window.adminApp = adminApp;
+}

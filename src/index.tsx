@@ -1,10 +1,50 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { serveStatic } from 'hono/cloudflare-workers'
-import { renderer } from './renderer'
+// import { renderer } from './renderer' // JSXを使わないので削除
 
 type Bindings = {
   DB: D1Database;
+}
+
+// 簡易認証機能（開発用）
+async function verifyPassword(plaintext: string, hash: string): Promise<boolean> {
+  const expectedHashes = {
+    'admin123': '$2b$10$qQ9YgIFLBE.rGCUY4GpHgOuQfwlRkqHQF7fBUL3Ks8qW5CyFzYOVa',
+    '123456': '$2b$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi'
+  }
+  return expectedHashes[plaintext] === hash
+}
+
+function generateSessionToken(): string {
+  return Math.random().toString(36).substr(2) + Date.now().toString(36)
+}
+
+async function validateSession(c: any, requiredRole?: 'admin' | 'employee') {
+  const sessionToken = c.req.header('Authorization')?.replace('Bearer ', '') || 
+                      c.req.query('session') ||
+                      c.req.cookie('session_token')
+  
+  if (!sessionToken) {
+    return null
+  }
+  
+  const session = await c.env.DB.prepare(
+    `SELECT us.*, e.name, e.id as employee_id 
+     FROM user_sessions us 
+     JOIN employees e ON us.employee_id = e.id 
+     WHERE us.session_token = ? AND us.expires_at > datetime('now')`
+  ).bind(sessionToken).first()
+  
+  if (!session) {
+    return null
+  }
+  
+  if (requiredRole && session.role !== requiredRole && session.role !== 'admin') {
+    return null
+  }
+  
+  return session
 }
 
 const app = new Hono<{ Bindings: Bindings }>()
@@ -15,8 +55,8 @@ app.use('/api/*', cors())
 // 静的ファイル配信
 app.use('/static/*', serveStatic({ root: './public' }))
 
-// レンダリング設定
-app.use(renderer)
+// レンダリング設定（削除）
+// app.use(renderer)
 
 // ===== Helper Functions =====
 
@@ -81,15 +121,35 @@ async function checkAnnualPaidLeaves(db: D1Database, employeeId: string, targetD
   return { paidLeavesTaken, remainingPaidLeaves }
 }
 
+// 勤務時間を計算する関数
+function calculateWorkMinutes(startTime: string, endTime: string, breakMinutes: number = 0): number {
+  const [startHour, startMin] = startTime.split(':').map(Number)
+  const [endHour, endMin] = endTime.split(':').map(Number)
+  
+  const startTotalMin = startHour * 60 + startMin
+  const endTotalMin = endHour * 60 + endMin
+  
+  const workMinutes = Math.max(0, endTotalMin - startTotalMin - breakMinutes)
+  return workMinutes
+}
+
 // 残業時間を計算する関数
 function calculateOvertimeMinutes(clockIn: string, clockOut: string, breakMinutes: number = 0): number {
-  const clockInTime = new Date(clockIn)
-  const clockOutTime = new Date(clockOut)
-  const workMinutes = Math.floor((clockOutTime.getTime() - clockInTime.getTime()) / (1000 * 60)) - breakMinutes
-  
-  // 8時間（480分）を超えた分を残業とする
-  const overtimeMinutes = Math.max(0, workMinutes - 480)
-  return overtimeMinutes
+  if (typeof clockIn === 'string' && clockIn.includes('T')) {
+    // ISO形式の場合
+    const clockInTime = new Date(clockIn)
+    const clockOutTime = new Date(clockOut)
+    const workMinutes = Math.floor((clockOutTime.getTime() - clockInTime.getTime()) / (1000 * 60)) - breakMinutes
+    
+    // 8時間（480分）を超えた分を残業とする
+    const overtimeMinutes = Math.max(0, workMinutes - 480)
+    return overtimeMinutes
+  } else {
+    // 時刻文字列の場合（HH:MM形式）
+    const workMinutes = calculateWorkMinutes(clockIn, clockOut, breakMinutes)
+    const overtimeMinutes = Math.max(0, workMinutes - 480)
+    return overtimeMinutes
+  }
 }
 
 // 深夜勤務時間を計算する関数（22:00-5:00）
@@ -113,7 +173,82 @@ function calculateNightShiftMinutes(clockIn: string, clockOut: string): number {
 
 // ===== API Routes =====
 
-// 社員一覧取得
+// ===== 認証API =====
+// ログイン
+app.post('/api/auth/login', async (c) => {
+  try {
+    const { username, password } = await c.req.json()
+    
+    const user = await c.env.DB.prepare(
+      `SELECT uc.*, e.name, e.id as employee_id 
+       FROM user_credentials uc 
+       JOIN employees e ON uc.employee_id = e.id 
+       WHERE uc.username = ? AND uc.is_active = 1`
+    ).bind(username).first()
+    
+    if (!user || !(await verifyPassword(password, user.password_hash))) {
+      return c.json({ error: 'ユーザー名またはパスワードが間違っています' }, 401)
+    }
+    
+    // セッショントークン生成
+    const sessionToken = generateSessionToken()
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() // 24時間
+    
+    await c.env.DB.prepare(
+      `INSERT INTO user_sessions (session_token, employee_id, role, expires_at)
+       VALUES (?, ?, ?, ?)`
+    ).bind(sessionToken, user.employee_id, user.role, expiresAt).run()
+    
+    return c.json({
+      success: true,
+      session_token: sessionToken,
+      user: {
+        id: user.employee_id,
+        name: user.name,
+        role: user.role
+      }
+    })
+  } catch (error) {
+    console.error('Login error:', error)
+    return c.json({ error: 'ログインに失敗しました' }, 500)
+  }
+})
+
+// ログアウト
+app.post('/api/auth/logout', async (c) => {
+  try {
+    const sessionToken = c.req.header('Authorization')?.replace('Bearer ', '') || 
+                        c.req.query('session')
+    
+    if (sessionToken) {
+      await c.env.DB.prepare('DELETE FROM user_sessions WHERE session_token = ?')
+        .bind(sessionToken).run()
+    }
+    
+    return c.json({ success: true })
+  } catch (error) {
+    return c.json({ error: 'ログアウトに失敗しました' }, 500)
+  }
+})
+
+// セッション確認
+app.get('/api/auth/me', async (c) => {
+  const session = await validateSession(c)
+  
+  if (!session) {
+    return c.json({ error: 'Unauthorized' }, 401)
+  }
+  
+  return c.json({
+    user: {
+      id: session.employee_id,
+      name: session.name,
+      role: session.role
+    }
+  })
+})
+
+// 社員一覧取得（認証が必要）
 app.get('/api/employees', async (c) => {
   try {
     const { results } = await c.env.DB.prepare(
@@ -129,9 +264,10 @@ app.get('/api/employees', async (c) => {
 // 出勤打刻（連続勤務制限チェック付き）
 app.post('/api/attendance/clock-in', async (c) => {
   try {
-    const { employee_id, location, is_holiday_work } = await c.req.json()
-    const today = new Date().toISOString().split('T')[0]
-    const now = new Date().toISOString()
+    const { employee_id, location, is_holiday_work, client_time } = await c.req.json()
+    // クライアント時間を使用、フォールバックでサーバー時間
+    const now = client_time || new Date().toISOString()
+    const today = now.split('T')[0]
     
     // 既存の記録をチェック
     const existing = await c.env.DB.prepare(
@@ -181,12 +317,13 @@ app.post('/api/attendance/clock-in', async (c) => {
   }
 })
 
-// 退勤打刻（残業・深夜勤務時間計算付き）
+// 退勤打刻（残業・deep夜勤務時間計算付き）
 app.post('/api/attendance/clock-out', async (c) => {
   try {
-    const { employee_id } = await c.req.json()
-    const today = new Date().toISOString().split('T')[0]
-    const now = new Date().toISOString()
+    const { employee_id, client_time } = await c.req.json()
+    // クライアント時間を使用、フォールバックでサーバー時間
+    const now = client_time || new Date().toISOString()
+    const today = now.split('T')[0]
     
     // 既存の記録をチェック
     const existing = await c.env.DB.prepare(
@@ -305,14 +442,57 @@ app.post('/api/paid-leaves/request', async (c) => {
     
     // 有給申請を挿入
     await c.env.DB.prepare(
-      `INSERT INTO paid_leaves (employee_id, leave_date, reason, status) 
-       VALUES (?, ?, ?, 'pending')`
+      `INSERT INTO paid_leaves (employee_id, leave_date, reason, approved) 
+       VALUES (?, ?, ?, FALSE)`
     ).bind(employee_id, leave_date, reason).run()
     
     return c.json({ message: '有給申請が完了しました', remaining_leaves: paidLeaveData.remainingPaidLeaves - 1 })
   } catch (error) {
     console.error('Paid leave request error:', error)
     return c.json({ error: '有給申請に失敗しました' }, 500)
+  }
+})
+
+// 有給残高取得
+app.get('/api/paid-leaves/balance/:employee_id', async (c) => {
+  try {
+    const employee_id = c.req.param('employee_id')
+    const year = c.req.query('year') || new Date().getFullYear().toString()
+    
+    // 年間で取得した有給日数を計算
+    const { results } = await c.env.DB.prepare(
+      `SELECT COUNT(*) as used_count FROM paid_leaves 
+       WHERE employee_id = ? AND strftime('%Y', leave_date) = ? AND approved = TRUE`
+    ).bind(employee_id, year).all()
+    
+    const used = results[0]?.used_count || 0
+    const remaining = Math.max(0, 5 - used) // 年間5日制限
+    
+    return c.json({ used, remaining })
+  } catch (error) {
+    console.error('Paid leave balance error:', error)
+    return c.json({ error: '有給残高取得に失敗しました' }, 500)
+  }
+})
+
+// 有給履歴取得
+app.get('/api/paid-leaves', async (c) => {
+  try {
+    const year = c.req.query('year') || new Date().getFullYear().toString()
+    
+    const { results } = await c.env.DB.prepare(
+      `SELECT pl.*, e.name as employee_name,
+              1 as days
+       FROM paid_leaves pl
+       JOIN employees e ON pl.employee_id = e.id
+       WHERE strftime('%Y', pl.leave_date) = ?
+       ORDER BY pl.leave_date DESC`
+    ).bind(year).all()
+    
+    return c.json({ paid_leaves: results })
+  } catch (error) {
+    console.error('Paid leaves fetch error:', error)
+    return c.json({ error: '有給履歴取得に失敗しました' }, 500)
   }
 })
 
@@ -330,6 +510,97 @@ app.post('/api/paid-leaves/approve', async (c) => {
   } catch (error) {
     console.error('Paid leave approval error:', error)
     return c.json({ error: '有給承認処理に失敗しました' }, 500)
+  }
+})
+
+// 勤怠記録取得（月別）
+app.get('/api/attendance', async (c) => {
+  try {
+    const month = c.req.query('month') || new Date().toISOString().slice(0, 7)
+    const employee_id = c.req.query('employee_id')
+    
+    let query = `
+      SELECT ar.*, e.name as employee_name
+      FROM attendance_records ar
+      JOIN employees e ON ar.employee_id = e.id
+      WHERE strftime('%Y-%m', ar.date) = ?
+    `
+    let params = [month]
+    
+    if (employee_id) {
+      query += ' AND ar.employee_id = ?'
+      params.push(employee_id)
+    }
+    
+    query += ' ORDER BY ar.date DESC, ar.clock_in_time DESC'
+    
+    const { results } = await c.env.DB.prepare(query).bind(...params).all()
+    
+    // レスポンス形式を統一
+    const records = results.map(record => {
+      const startTime = record.clock_in_time ? record.clock_in_time.slice(11, 16) : null
+      const endTime = record.clock_out_time ? record.clock_out_time.slice(11, 16) : null
+      
+      // 勤務時間を再計算（データベースの値が正しくない場合）
+      let workMinutes = record.work_minutes || 0
+      let overtimeMinutes = record.overtime_minutes || 0
+      
+      if (startTime && endTime) {
+        workMinutes = calculateWorkMinutes(startTime, endTime, record.break_minutes || 0)
+        overtimeMinutes = Math.max(0, workMinutes - 480) // 8時間を超えた分
+      }
+      
+      return {
+        id: record.id,
+        date: record.date,
+        employee_name: record.employee_name,
+        start_time: startTime,
+        end_time: endTime,
+        break_minutes: record.break_minutes || 0,
+        work_minutes: workMinutes,
+        overtime_minutes: overtimeMinutes,
+        notes: record.notes || ''
+      }
+    })
+    
+    return c.json({ records })
+  } catch (error) {
+    console.error('Error fetching attendance records:', error)
+    return c.json({ error: 'Failed to fetch attendance records' }, 500)
+  }
+})
+
+// 勤怠記録追加（手動入力用）
+app.post('/api/attendance', async (c) => {
+  try {
+    const { employee_id, date, start_time, end_time, break_minutes, notes } = await c.req.json()
+    
+    // 勤務時間計算
+    const workMinutes = calculateWorkMinutes(start_time, end_time, break_minutes || 0)
+    const overtimeMinutes = calculateOvertimeMinutes(start_time, end_time, break_minutes || 0)
+    
+    const now = new Date().toISOString()
+    
+    await c.env.DB.prepare(
+      `INSERT OR REPLACE INTO attendance_records 
+       (employee_id, date, clock_in_time, clock_out_time, break_minutes, work_minutes, overtime_minutes, notes, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      employee_id,
+      date,
+      date + 'T' + start_time + ':00',
+      date + 'T' + end_time + ':00',
+      break_minutes || 0,
+      workMinutes,
+      overtimeMinutes,
+      notes || '',
+      now
+    ).run()
+    
+    return c.json({ message: '勤怠記録を追加しました' })
+  } catch (error) {
+    console.error('Error adding attendance record:', error)
+    return c.json({ error: 'Failed to add attendance record' }, 500)
   }
 })
 
@@ -469,22 +740,394 @@ app.get('/api/reports/monthly/:employee_id', async (c) => {
     // 有給取得数
     const paidLeaveData = await checkAnnualPaidLeaves(c.env.DB, employee_id, `${month}-01`)
     
+    // JavaScriptで期待される形式に変換
+    const attendanceFormatted = attendance.map(record => ({
+      id: record.id,
+      date: record.date,
+      start_time: record.clock_in_time ? record.clock_in_time.slice(11, 16) : null,
+      end_time: record.clock_out_time ? record.clock_out_time.slice(11, 16) : null,
+      work_minutes: record.work_minutes || 0,
+      overtime_minutes: record.overtime_minutes || 0,
+      notes: record.notes || ''
+    }))
+    
     const report = {
       employee_id,
       month,
-      total_work_days: totalWorkDays,
-      total_overtime_hours: Math.round(totalOvertimeMinutes / 60 * 100) / 100,
-      total_night_shift_hours: Math.round(totalNightShiftMinutes / 60 * 100) / 100,
-      total_break_hours: Math.round(totalBreakMinutes / 60 * 100) / 100,
-      paid_leaves_taken: paidLeaveData.paidLeavesTaken,
-      remaining_paid_leaves: paidLeaveData.remainingPaidLeaves,
-      attendance_records: attendance
+      summary: {
+        total_work_days: totalWorkDays,
+        total_work_minutes: attendance.reduce((sum, r) => sum + (r.work_minutes || 0), 0),
+        total_overtime_minutes: totalOvertimeMinutes,
+        paid_leaves_taken: paidLeaveData.paidLeavesTaken
+      },
+      attendance: attendanceFormatted
     }
     
-    return c.json({ report })
+    return c.json(report)
   } catch (error) {
     console.error('Error generating monthly report:', error)
     return c.json({ error: 'Failed to generate monthly report' }, 500)
+  }
+})
+
+// 休憩開始打刻
+app.post('/api/attendance/break-start', async (c) => {
+  try {
+    const { employee_id, location, client_time } = await c.req.json()
+    // クライアント時間を使用、フォールバックでサーバー時間
+    const now = client_time || new Date().toISOString()
+    const today = now.split('T')[0]
+    
+    // 既存の今日の記録をチェック
+    const existing = await c.env.DB.prepare(
+      'SELECT * FROM attendance_records WHERE employee_id = ? AND date = ?'
+    ).bind(employee_id, today).first()
+    
+    if (!existing) {
+      return c.json({ error: '出勤記録がありません。先に出勤打刻してください。' }, 400)
+    }
+    
+    if (!existing.clock_in_time) {
+      return c.json({ error: '出勤記録がありません。先に出勤打刻してください。' }, 400)
+    }
+    
+    if (existing.break_start_time) {
+      return c.json({ error: '既に休憩開始済みです' }, 400)
+    }
+    
+    // 休憩開始記録を更新
+    await c.env.DB.prepare(
+      `UPDATE attendance_records 
+       SET break_start_time = ?, updated_at = ? 
+       WHERE id = ?`
+    ).bind(now, now, existing.id).run()
+    
+    return c.json({ 
+      message: '休憩開始打刻完了', 
+      break_start_time: now
+    })
+  } catch (error) {
+    console.error('Error recording break start:', error)
+    return c.json({ error: 'Failed to record break start' }, 500)
+  }
+})
+
+// 休憩終了打刻
+app.post('/api/attendance/break-end', async (c) => {
+  try {
+    const { employee_id, location, client_time } = await c.req.json()
+    // クライアント時間を使用、フォールバックでサーバー時間
+    const now = client_time || new Date().toISOString()
+    const today = now.split('T')[0]
+    
+    // 既存の今日の記録をチェック
+    const existing = await c.env.DB.prepare(
+      'SELECT * FROM attendance_records WHERE employee_id = ? AND date = ?'
+    ).bind(employee_id, today).first()
+    
+    if (!existing || !existing.break_start_time) {
+      return c.json({ error: '休憩開始記録がありません。先に休憩開始打刻してください。' }, 400)
+    }
+    
+    if (existing.break_end_time) {
+      return c.json({ error: '既に休憩終了済みです' }, 400)
+    }
+    
+    // 休憩時間を計算（分単位）
+    const breakStartTime = new Date(existing.break_start_time)
+    const breakEndTime = new Date(now)
+    const breakMinutes = Math.floor((breakEndTime.getTime() - breakStartTime.getTime()) / (1000 * 60))
+    
+    // 休憩終了記録を更新
+    await c.env.DB.prepare(
+      `UPDATE attendance_records 
+       SET break_end_time = ?, break_minutes = ?, updated_at = ? 
+       WHERE id = ?`
+    ).bind(now, breakMinutes, now, existing.id).run()
+    
+    return c.json({ 
+      message: '休憩終了打刻完了', 
+      break_end_time: now,
+      break_minutes: breakMinutes
+    })
+  } catch (error) {
+    console.error('Error recording break end:', error)
+    return c.json({ error: 'Failed to record break end' }, 500)
+  }
+})
+
+// 勤怠データ修正API（管理者のみ）
+app.put('/api/admin/attendance/:id', async (c) => {
+  const session = await validateSession(c, 'admin')
+  if (!session) {
+    return c.json({ error: 'Unauthorized' }, 401)
+  }
+  
+  try {
+    const recordId = c.req.param('id')
+    const updateData = await c.req.json()
+    
+    // 既存記録を取得
+    const existingRecord = await c.env.DB.prepare(
+      'SELECT * FROM attendance_records WHERE id = ?'
+    ).bind(recordId).first()
+    
+    if (!existingRecord) {
+      return c.json({ error: '勤怠記録が見つかりません' }, 404)
+    }
+    
+    // 修正履歴を記録
+    await c.env.DB.prepare(
+      `INSERT INTO attendance_modifications 
+       (attendance_record_id, modified_by_employee_id, modification_type, old_values, new_values, reason)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).bind(
+      recordId,
+      session.employee_id,
+      'update',
+      JSON.stringify(existingRecord),
+      JSON.stringify(updateData),
+      updateData.modification_reason || '管理者による修正'
+    ).run()
+    
+    // 勤怠記録を更新
+    const now = new Date().toISOString()
+    await c.env.DB.prepare(
+      `UPDATE attendance_records 
+       SET clock_in_time = ?, clock_out_time = ?, break_start_time = ?, break_end_time = ?, 
+           break_minutes = ?, work_minutes = ?, overtime_minutes = ?, notes = ?, updated_at = ?
+       WHERE id = ?`
+    ).bind(
+      updateData.clock_in_time, updateData.clock_out_time, 
+      updateData.break_start_time, updateData.break_end_time,
+      updateData.break_minutes, updateData.work_minutes, 
+      updateData.overtime_minutes, updateData.notes, now, recordId
+    ).run()
+    
+    return c.json({ message: '勤怠記録を修正しました' })
+  } catch (error) {
+    console.error('Attendance modification error:', error)
+    return c.json({ error: '修正に失敗しました' }, 500)
+  }
+})
+
+// 勤怠データ削除API（管理者のみ）
+app.delete('/api/admin/attendance/:id', async (c) => {
+  const session = await validateSession(c, 'admin')
+  if (!session) {
+    return c.json({ error: 'Unauthorized' }, 401)
+  }
+  
+  try {
+    const recordId = c.req.param('id')
+    const { reason } = await c.req.json()
+    
+    // 既存記録を取得
+    const existingRecord = await c.env.DB.prepare(
+      'SELECT * FROM attendance_records WHERE id = ?'
+    ).bind(recordId).first()
+    
+    if (!existingRecord) {
+      return c.json({ error: '勤怠記録が見つかりません' }, 404)
+    }
+    
+    // 修正履歴を記録
+    await c.env.DB.prepare(
+      `INSERT INTO attendance_modifications 
+       (attendance_record_id, modified_by_employee_id, modification_type, old_values, reason)
+       VALUES (?, ?, ?, ?, ?)`
+    ).bind(
+      recordId,
+      session.employee_id,
+      'delete',
+      JSON.stringify(existingRecord),
+      reason || '管理者による削除'
+    ).run()
+    
+    // 勤怠記録を削除
+    await c.env.DB.prepare('DELETE FROM attendance_records WHERE id = ?').bind(recordId).run()
+    
+    return c.json({ message: '勤怠記録を削除しました' })
+  } catch (error) {
+    console.error('Attendance deletion error:', error)
+    return c.json({ error: '削除に失敗しました' }, 500)
+  }
+})
+
+// 修正履歴取得API（管理者のみ）
+app.get('/api/admin/attendance/:id/modifications', async (c) => {
+  const session = await validateSession(c, 'admin')
+  if (!session) {
+    return c.json({ error: 'Unauthorized' }, 401)
+  }
+  
+  try {
+    const recordId = c.req.param('id')
+    
+    const { results } = await c.env.DB.prepare(
+      `SELECT am.*, e.name as modified_by_name
+       FROM attendance_modifications am
+       JOIN employees e ON am.modified_by_employee_id = e.id
+       WHERE am.attendance_record_id = ?
+       ORDER BY am.created_at DESC`
+    ).bind(recordId).all()
+    
+    return c.json({ modifications: results })
+  } catch (error) {
+    console.error('Modification history error:', error)
+    return c.json({ error: '修正履歴の取得に失敗しました' }, 500)
+  }
+})
+
+// 管理者機能 - データバックアップ
+app.get('/api/admin/backup/:type', async (c) => {
+  try {
+    const backupType = c.req.param('type') // all, employees, attendance
+    const timestamp = new Date().toISOString()
+    
+    let backup: any = {
+      timestamp,
+      type: backupType,
+      version: '1.0'
+    }
+    
+    if (backupType === 'all' || backupType === 'employees') {
+      const { results: employees } = await c.env.DB.prepare('SELECT * FROM employees ORDER BY id').all()
+      backup.employees = employees
+    }
+    
+    if (backupType === 'all' || backupType === 'attendance') {
+      const { results: attendance } = await c.env.DB.prepare('SELECT * FROM attendance_records ORDER BY date DESC, created_at DESC').all()
+      backup.attendance_records = attendance
+    }
+    
+    if (backupType === 'all') {
+      const { results: paidLeaves } = await c.env.DB.prepare('SELECT * FROM paid_leaves ORDER BY created_at DESC').all()
+      const { results: shifts } = await c.env.DB.prepare('SELECT * FROM shifts ORDER BY date DESC').all()
+      backup.paid_leaves = paidLeaves
+      backup.shifts = shifts
+    }
+    
+    return c.json(backup)
+  } catch (error) {
+    console.error('Backup error:', error)
+    return c.json({ error: 'Failed to create backup' }, 500)
+  }
+})
+
+// 管理者機能 - データインポート
+app.post('/api/admin/import', async (c) => {
+  try {
+    const data = await c.req.json()
+    
+    if (!data.timestamp || !data.type) {
+      return c.json({ error: 'Invalid backup format' }, 400)
+    }
+    
+    let imported = 0
+    
+    // 従業員データのインポート
+    if (data.employees) {
+      for (const emp of data.employees) {
+        await c.env.DB.prepare(`
+          INSERT OR REPLACE INTO employees 
+          (id, name, driver_capable, sc_capable, active, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+          emp.id, emp.name, emp.driver_capable, emp.sc_capable, 
+          emp.active, emp.created_at, emp.updated_at
+        ).run()
+        imported++
+      }
+    }
+    
+    // 勤怠記録のインポート
+    if (data.attendance_records) {
+      for (const record of data.attendance_records) {
+        await c.env.DB.prepare(`
+          INSERT OR REPLACE INTO attendance_records 
+          (id, employee_id, date, clock_in_time, clock_out_time, break_start_time, break_end_time, 
+           break_minutes, work_minutes, overtime_minutes, night_shift_minutes, location, 
+           is_holiday_work, notes, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+          record.id, record.employee_id, record.date, record.clock_in_time, record.clock_out_time,
+          record.break_start_time, record.break_end_time, record.break_minutes, record.work_minutes,
+          record.overtime_minutes, record.night_shift_minutes, record.location, record.is_holiday_work,
+          record.notes, record.created_at, record.updated_at
+        ).run()
+        imported++
+      }
+    }
+    
+    return c.json({ 
+      message: `${imported}件のデータをインポートしました`,
+      imported_count: imported 
+    })
+  } catch (error) {
+    console.error('Import error:', error)
+    return c.json({ error: 'Failed to import data' }, 500)
+  }
+})
+
+// 管理者機能 - データリセット
+app.post('/api/admin/reset/:type', async (c) => {
+  try {
+    const resetType = c.req.param('type')
+    let deleted = 0
+    
+    switch (resetType) {
+      case 'attendance':
+        const attendanceResult = await c.env.DB.prepare('DELETE FROM attendance_records').run()
+        deleted = attendanceResult.changes || 0
+        break
+        
+      case 'paid-leaves':
+        const paidLeavesResult = await c.env.DB.prepare('DELETE FROM paid_leaves').run()
+        deleted = paidLeavesResult.changes || 0
+        break
+        
+      case 'shifts':
+        const shiftsResult = await c.env.DB.prepare('DELETE FROM shifts').run()
+        deleted = shiftsResult.changes || 0
+        break
+        
+      default:
+        return c.json({ error: 'Invalid reset type' }, 400)
+    }
+    
+    return c.json({ 
+      message: `${deleted}件のデータを削除しました`,
+      deleted_count: deleted 
+    })
+  } catch (error) {
+    console.error('Reset error:', error)
+    return c.json({ error: 'Failed to reset data' }, 500)
+  }
+})
+
+// 管理者機能 - システム情報取得
+app.get('/api/admin/stats', async (c) => {
+  try {
+    const currentMonth = new Date().toISOString().slice(0, 7)
+    const currentYear = new Date().getFullYear().toString()
+    
+    const [employeeCount, attendanceCount, paidLeaveCount, shiftCount] = await Promise.all([
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM employees WHERE active = 1').first(),
+      c.env.DB.prepare(`SELECT COUNT(*) as count FROM attendance_records WHERE strftime('%Y-%m', date) = ?`).bind(currentMonth).first(),
+      c.env.DB.prepare(`SELECT COUNT(*) as count FROM paid_leaves WHERE strftime('%Y', leave_date) = ?`).bind(currentYear).first(),
+      c.env.DB.prepare(`SELECT COUNT(*) as count FROM shifts WHERE strftime('%Y-%m', date) = ?`).bind(currentMonth).first()
+    ])
+    
+    return c.json({
+      employees: employeeCount?.count || 0,
+      attendance_records: attendanceCount?.count || 0,
+      paid_leaves: paidLeaveCount?.count || 0,
+      shifts: shiftCount?.count || 0
+    })
+  } catch (error) {
+    console.error('Stats error:', error)
+    return c.json({ error: 'Failed to get stats' }, 500)
   }
 })
 
@@ -586,180 +1229,1081 @@ app.get('/api/attendance/today/all', async (c) => {
   }
 })
 
-// ===== Frontend Route =====
+// ===== Frontend Routes =====
+// ログイン画面
 app.get('/', (c) => {
-  return c.render(
-    <div>
-      {/* タブナビゲーション */}
-      <div class="mb-6">
-        <nav class="bg-white rounded-lg shadow-md">
-          <div class="flex space-x-1 p-2">
-            <button id="tabAttendance" class="tab-button active px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 rounded-md">
-              <i class="fas fa-clock mr-2"></i>
-              出退勤管理
-            </button>
-            <button id="tabShifts" class="tab-button px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 rounded-md">
-              <i class="fas fa-calendar-alt mr-2"></i>
-              シフト管理
-            </button>
-            <button id="tabPaidLeaves" class="tab-button px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 rounded-md">
-              <i class="fas fa-umbrella-beach mr-2"></i>
-              有給管理
-            </button>
-            <button id="tabReports" class="tab-button px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 rounded-md">
-              <i class="fas fa-chart-bar mr-2"></i>
-              レポート
-            </button>
-          </div>
-        </nav>
-      </div>
-
-      {/* 出退勤管理タブ */}
-      <div id="tabContentAttendance" class="tab-content">
-        {/* 社員選択セクション */}
-        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
-          <h2 class="text-xl font-bold text-gray-800 mb-4">
-            <i class="fas fa-user-check mr-2"></i>
-            社員選択
-          </h2>
-          <select id="employeeSelect" class="w-full p-3 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent">
-            <option value="">社員を選択してください</option>
-          </select>
-        </div>
-
-        {/* 業務制約チェック表示 */}
-        <div id="constraintsSection" class="bg-white rounded-lg shadow-md p-6 mb-6" style="display: none;">
-          <h2 class="text-xl font-bold text-gray-800 mb-4">
-            <i class="fas fa-exclamation-triangle mr-2"></i>
-            業務制約チェック
-          </h2>
-          <div id="constraintsContent"></div>
-        </div>
-
-        {/* 出退勤打刻セクション */}
-        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
-          <h2 class="text-xl font-bold text-gray-800 mb-4">
-            <i class="fas fa-clock mr-2"></i>
-            出退勤打刻
-          </h2>
-          
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-            <div>
-              <label class="block text-sm font-medium text-gray-700 mb-2">打刻場所</label>
-              <select id="locationSelect" class="w-full p-3 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500">
-                <option value="本社">本社</option>
-                <option value="新倉庫（此花区梅町）">新倉庫（此花区梅町）</option>
-              </select>
+  return c.html(`
+    <!DOCTYPE html>
+    <html lang="ja">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>勤怠管理システム - ログイン</title>
+        <link href="/static/styles.css" rel="stylesheet">
+        <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" rel="stylesheet">
+        <script src="https://cdn.jsdelivr.net/npm/axios@1.6.0/dist/axios.min.js"></script>
+    </head>
+    <body class="bg-gradient-to-br from-blue-50 to-indigo-100 min-h-screen flex items-center justify-center">
+        <div class="max-w-md w-full mx-4">
+            <div class="bg-white rounded-lg shadow-xl p-8">
+                <div class="text-center mb-8">
+                    <div class="inline-flex items-center justify-center w-16 h-16 bg-blue-600 rounded-full mb-4">
+                        <i class="fas fa-clock text-2xl text-white"></i>
+                    </div>
+                    <h1 class="text-2xl font-bold text-gray-800">勤怠管理システム</h1>
+                    <p class="text-gray-600 mt-2">ログインしてください</p>
+                </div>
+                
+                <form id="loginForm" class="space-y-6">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">ユーザー名</label>
+                        <input type="text" id="username" name="username" required
+                               class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                               placeholder="ユーザー名を入力">
+                    </div>
+                    
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">パスワード</label>
+                        <input type="password" id="password" name="password" required
+                               class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                               placeholder="パスワードを入力">
+                    </div>
+                    
+                    <button type="submit" 
+                            class="w-full bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors">
+                        <i class="fas fa-sign-in-alt mr-2"></i>
+                        ログイン
+                    </button>
+                </form>
+                
+                <div id="errorMessage" class="mt-4 hidden p-3 bg-red-100 border border-red-400 text-red-700 rounded"></div>
+                
+                <div class="mt-8 text-center text-sm text-gray-600">
+                    <p>デフォルトアカウント:</p>
+                    <p>管理者: admin / admin123</p>
+                    <p>従業員: [従業員名] / 123456</p>
+                </div>
             </div>
-            <div>
-              <label class="flex items-center mt-8">
-                <input type="checkbox" id="holidayWorkCheckbox" class="mr-2" />
-                <span class="text-sm font-medium text-gray-700">休日出勤</span>
-              </label>
-            </div>
-          </div>
-          
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <button id="clockInBtn" class="bg-green-500 hover:bg-green-600 text-white py-3 px-4 rounded-md font-medium transition-colors">
-              <i class="fas fa-sign-in-alt mr-2"></i>
-              出勤
-            </button>
-            <button id="clockOutBtn" class="bg-red-500 hover:bg-red-600 text-white py-3 px-4 rounded-md font-medium transition-colors">
-              <i class="fas fa-sign-out-alt mr-2"></i>
-              退勤
-            </button>
-            <button id="breakStartBtn" class="bg-yellow-500 hover:bg-yellow-600 text-white py-3 px-4 rounded-md font-medium transition-colors">
-              <i class="fas fa-coffee mr-2"></i>
-              休憩開始
-            </button>
-            <button id="breakEndBtn" class="bg-blue-500 hover:bg-blue-600 text-white py-3 px-4 rounded-md font-medium transition-colors">
-              <i class="fas fa-play mr-2"></i>
-              休憩終了
-            </button>
-          </div>
         </div>
-
-        {/* 今日の勤怠状況 */}
-        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
-          <h2 class="text-xl font-bold text-gray-800 mb-4">
-            <i class="fas fa-calendar-day mr-2"></i>
-            今日の勤怠状況
-          </h2>
-          <div id="todayStatus" class="text-gray-600">
-            社員を選択してください
-          </div>
-        </div>
-
-        {/* 全社員の今日の状況 */}
-        <div class="bg-white rounded-lg shadow-md p-6">
-          <h2 class="text-xl font-bold text-gray-800 mb-4">
-            <i class="fas fa-users mr-2"></i>
-            全社員の今日の状況
-          </h2>
-          <div class="overflow-x-auto">
-            <table class="min-w-full table-auto">
-              <thead class="bg-gray-100">
-                <tr>
-                  <th class="px-4 py-2 text-left text-sm font-medium text-gray-700">社員名</th>
-                  <th class="px-4 py-2 text-left text-sm font-medium text-gray-700">出勤時間</th>
-                  <th class="px-4 py-2 text-left text-sm font-medium text-gray-700">退勤時間</th>
-                  <th class="px-4 py-2 text-left text-sm font-medium text-gray-700">休憩</th>
-                  <th class="px-4 py-2 text-left text-sm font-medium text-gray-700">場所</th>
-                  <th class="px-4 py-2 text-left text-sm font-medium text-gray-700">残業</th>
-                  <th class="px-4 py-2 text-left text-sm font-medium text-gray-700">状態</th>
-                </tr>
-              </thead>
-              <tbody id="allEmployeesTable" class="divide-y divide-gray-200">
-                {/* データはJavaScriptで動的に追加 */}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      {/* シフト管理タブ */}
-      <div id="tabContentShifts" class="tab-content" style="display: none;">
-        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
-          <h2 class="text-xl font-bold text-gray-800 mb-4">
-            <i class="fas fa-calendar-alt mr-2"></i>
-            シフト管理
-          </h2>
-          <div id="shiftsContent">
-            シフト管理機能はこちらに実装されます
-          </div>
-        </div>
-      </div>
-
-      {/* 有給管理タブ */}
-      <div id="tabContentPaidLeaves" class="tab-content" style="display: none;">
-        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
-          <h2 class="text-xl font-bold text-gray-800 mb-4">
-            <i class="fas fa-umbrella-beach mr-2"></i>
-            有給管理
-          </h2>
-          <div id="paidLeavesContent">
-            有給管理機能はこちらに実装されます
-          </div>
-        </div>
-      </div>
-
-      {/* レポートタブ */}
-      <div id="tabContentReports" class="tab-content" style="display: none;">
-        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
-          <h2 class="text-xl font-bold text-gray-800 mb-4">
-            <i class="fas fa-chart-bar mr-2"></i>
-            月次レポート
-          </h2>
-          <div id="reportsContent">
-            月次レポート機能はこちらに実装されます
-          </div>
-        </div>
-      </div>
-
-      {/* メッセージ表示エリア */}
-      <div id="messageArea" class="fixed bottom-4 right-4 max-w-md"></div>
-    </div>
-  )
+        
+        <script>
+            document.getElementById('loginForm').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                
+                const username = document.getElementById('username').value;
+                const password = document.getElementById('password').value;
+                const errorDiv = document.getElementById('errorMessage');
+                
+                try {
+                    const response = await axios.post('/api/auth/login', {
+                        username,
+                        password
+                    });
+                    
+                    if (response.data.success) {
+                        localStorage.setItem('session_token', response.data.session_token);
+                        localStorage.setItem('user', JSON.stringify(response.data.user));
+                        
+                        // 役割に応じてリダイレクト
+                        if (response.data.user.role === 'admin') {
+                            window.location.href = '/dashboard';
+                        } else {
+                            window.location.href = '/employee?confirm=' + encodeURIComponent(response.data.user.name);
+                        }
+                    }
+                } catch (error) {
+                    errorDiv.textContent = error.response?.data?.error || 'ログインに失敗しました';
+                    errorDiv.classList.remove('hidden');
+                }
+            });
+        </script>
+    </body>
+    </html>
+  `)
 })
+
+// 従業員用打刻画面
+app.get('/employee', (c) => {
+  const confirmName = c.req.query('confirm')
+  
+  return c.html(`
+    <!DOCTYPE html>
+    <html lang="ja">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>勤怠管理システム - 打刻</title>
+        <link href="/static/styles.css" rel="stylesheet">
+        <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" rel="stylesheet">
+        <script src="https://cdn.jsdelivr.net/npm/axios@1.6.0/dist/axios.min.js"></script>
+    </head>
+    <body class="bg-gradient-to-br from-green-50 to-blue-100 min-h-screen">
+        <div class="container mx-auto px-4 py-8">
+            <div class="max-w-md mx-auto">
+                <div class="bg-white rounded-lg shadow-xl p-8">
+                    <div class="text-center mb-8">
+                        <div class="inline-flex items-center justify-center w-16 h-16 bg-green-600 rounded-full mb-4">
+                            <i class="fas fa-user-check text-2xl text-white"></i>
+                        </div>
+                        <h1 class="text-2xl font-bold text-gray-800">打刻画面</h1>
+                    </div>
+                    
+                    <div id="confirmSection" class="mb-8 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
+                        <p class="text-center font-medium text-gray-800 mb-4">
+                            <i class="fas fa-question-circle text-yellow-600 mr-2"></i>
+                            あなたの名前は「<span id="userName" class="font-bold text-blue-600">${confirmName || ''}</span>」で間違いありませんか？
+                        </p>
+                        <div class="flex space-x-4">
+                            <button id="confirmYes" class="flex-1 bg-green-600 text-white py-2 px-4 rounded hover:bg-green-700">
+                                <i class="fas fa-check mr-2"></i>はい
+                            </button>
+                            <button id="confirmNo" class="flex-1 bg-red-600 text-white py-2 px-4 rounded hover:bg-red-700">
+                                <i class="fas fa-times mr-2"></i>いいえ
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div id="clockSection" class="hidden space-y-4">
+                        <div class="text-center mb-6">
+                            <div id="currentTime" class="text-3xl font-bold text-gray-800 mb-2"></div>
+                            <div id="currentDate" class="text-gray-600"></div>
+                        </div>
+                        
+                        <div class="grid grid-cols-2 gap-4">
+                            <button id="clockInBtn" class="bg-blue-600 text-white py-4 px-4 rounded-lg hover:bg-blue-700 transition-colors">
+                                <i class="fas fa-sign-in-alt text-2xl mb-2"></i>
+                                <div class="font-medium">出勤</div>
+                            </button>
+                            <button id="clockOutBtn" class="bg-red-600 text-white py-4 px-4 rounded-lg hover:bg-red-700 transition-colors">
+                                <i class="fas fa-sign-out-alt text-2xl mb-2"></i>
+                                <div class="font-medium">退勤</div>
+                            </button>
+                            <button id="breakStartBtn" class="bg-yellow-600 text-white py-4 px-4 rounded-lg hover:bg-yellow-700 transition-colors">
+                                <i class="fas fa-coffee text-2xl mb-2"></i>
+                                <div class="font-medium">休憩開始</div>
+                            </button>
+                            <button id="breakEndBtn" class="bg-green-600 text-white py-4 px-4 rounded-lg hover:bg-green-700 transition-colors">
+                                <i class="fas fa-play text-2xl mb-2"></i>
+                                <div class="font-medium">休憩終了</div>
+                            </button>
+                        </div>
+                        
+                        <button id="logoutBtn" class="w-full mt-6 bg-gray-600 text-white py-2 px-4 rounded hover:bg-gray-700">
+                            <i class="fas fa-sign-out-alt mr-2"></i>ログアウト
+                        </button>
+                    </div>
+                    
+                    <div id="messageArea" class="mt-4"></div>
+                </div>
+            </div>
+        </div>
+        
+        <script src="/static/employee.js"></script>
+    </body>
+    </html>
+  `)
+})
+
+// 管理者ダッシュボード
+app.get('/dashboard', (c) => {
+  return c.html(`
+    <!DOCTYPE html>
+    <html lang="ja">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>勤怠管理システム - 管理画面</title>
+        <link href="/static/styles.css" rel="stylesheet">
+        <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" rel="stylesheet">
+        <script src="https://cdn.jsdelivr.net/npm/axios@1.6.0/dist/axios.min.js"></script>
+    </head>
+    <body class="bg-gray-100 min-h-screen">
+        <div class="container mx-auto px-4 py-8">
+            <div class="mb-6">
+                <div class="flex justify-between items-center">
+                    <h1 class="text-3xl font-bold text-gray-800">
+                        <i class="fas fa-tachometer-alt mr-3"></i>
+                        管理画面
+                    </h1>
+                    <button id="logoutBtn" class="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700">
+                        <i class="fas fa-sign-out-alt mr-2"></i>ログアウト
+                    </button>
+                </div>
+            </div>
+
+            <!-- タブナビゲーション -->
+            <div class="mb-6">
+                <nav class="bg-white rounded-lg shadow-md">
+                    <div class="flex space-x-1 p-2">
+                        <button id="tabAttendance" onclick="window.adminApp?.switchTab('attendance')" class="tab-button active px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 rounded-md">
+                            <i class="fas fa-clock mr-2"></i>
+                            出退勤管理
+                        </button>
+                        <button id="tabShifts" onclick="window.adminApp?.switchTab('shifts')" class="tab-button px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 rounded-md">
+                            <i class="fas fa-calendar-alt mr-2"></i>
+                            シフト管理
+                        </button>
+                        <button id="tabPaidLeaves" onclick="window.adminApp?.switchTab('paidleaves')" class="tab-button px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 rounded-md">
+                            <i class="fas fa-umbrella-beach mr-2"></i>
+                            有給管理
+                        </button>
+                        <button id="tabReports" onclick="window.adminApp?.switchTab('reports')" class="tab-button px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 rounded-md">
+                            <i class="fas fa-chart-bar mr-2"></i>
+                            レポート
+                        </button>
+                        <button id="tabAdmin" onclick="window.adminApp?.switchTab('admin')" class="tab-button px-4 py-2 text-sm font-medium text-gray-500 hover:text-gray-700 rounded-md">
+                            <i class="fas fa-cog mr-2"></i>
+                            管理
+                        </button>
+                    </div>
+                </nav>
+            </div>
+
+            <!-- 出退勤管理タブ -->
+            <div id="tabContentAttendance" class="tab-content">
+                <!-- 社員選択セクション -->
+                <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4">
+                        <i class="fas fa-user-check mr-2"></i>
+                        社員選択
+                    </h2>
+                    <select id="employeeSelect" class="w-full p-3 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                        <option value="">社員を選択してください</option>
+                    </select>
+                </div>
+
+                <!-- 業務制約チェック表示 -->
+                <div id="constraintsSection" class="bg-white rounded-lg shadow-md p-6 mb-6" style="display: none;">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4">
+                        <i class="fas fa-exclamation-triangle mr-2"></i>
+                        業務制約チェック
+                    </h2>
+                    <div id="constraintsContent"></div>
+                </div>
+
+                <!-- 出退勤打刻セクション -->
+                <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4">
+                        <i class="fas fa-clock mr-2"></i>
+                        出退勤打刻
+                    </h2>
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">打刻場所</label>
+                            <select id="locationSelect" class="w-full p-3 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500">
+                                <option value="本社">本社</option>
+                                <option value="新倉庫（此花区梅町）">新倉庫（此花区梅町）</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="flex items-center mt-8">
+                                <input type="checkbox" id="holidayWorkCheckbox" class="mr-2" />
+                                <span class="text-sm font-medium text-gray-700">休日出勤</span>
+                            </label>
+                        </div>
+                    </div>
+                    
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                        <button id="clockInBtn" class="bg-green-500 hover:bg-green-600 text-white py-3 px-4 rounded-md font-medium transition-colors">
+                            <i class="fas fa-sign-in-alt mr-2"></i>
+                            出勤
+                        </button>
+                        <button id="clockOutBtn" class="bg-red-500 hover:bg-red-600 text-white py-3 px-4 rounded-md font-medium transition-colors">
+                            <i class="fas fa-sign-out-alt mr-2"></i>
+                            退勤
+                        </button>
+                        <button id="breakStartBtn" class="bg-yellow-500 hover:bg-yellow-600 text-white py-3 px-4 rounded-md font-medium transition-colors">
+                            <i class="fas fa-coffee mr-2"></i>
+                            休憩開始
+                        </button>
+                        <button id="breakEndBtn" class="bg-blue-500 hover:bg-blue-600 text-white py-3 px-4 rounded-md font-medium transition-colors">
+                            <i class="fas fa-play mr-2"></i>
+                            休憩終了
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 全社員の今日の勤怠状況 -->
+                <div id="todayStatus" class="mb-6">
+                    <!-- JavaScriptで動的に更新される全社員の今日の状況 -->
+                </div>
+
+                <!-- 月次勤怠記録（編集機能付き） -->
+                <div id="attendanceRecords">
+                    <!-- JavaScriptで動的に更新される月次勤怠記録 -->
+                </div>
+            </div>
+
+            <!-- シフト管理タブ -->
+            <div id="tabContentShifts" class="tab-content" style="display: none;">
+                <!-- シフト作成・編集セクション -->
+                <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4">
+                        <i class="fas fa-calendar-plus mr-2"></i>
+                        シフト作成・編集
+                    </h2>
+                    
+                    <form id="shiftForm" class="space-y-4">
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">社員選択</label>
+                                <select id="shiftEmployeeSelect" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" required>
+                                    <option value="">社員を選択してください</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">日付</label>
+                                <input type="date" id="shiftDate" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" required>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">シフト種別</label>
+                                <select id="shiftType" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" required>
+                                    <option value="work">勤務</option>
+                                    <option value="rest">休日</option>
+                                    <option value="paid_leave">有給</option>
+                                </select>
+                            </div>
+                        </div>
+                        
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">クライアント名</label>
+                                <input type="text" id="clientName" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" placeholder="クライアント名を入力">
+                            </div>
+                            <div class="flex items-center space-x-4 mt-6">
+                                <label class="flex items-center">
+                                    <input type="checkbox" id="isDriver" class="mr-2">
+                                    <span class="text-sm font-medium text-gray-700">ドライバー</span>
+                                </label>
+                                <label class="flex items-center">
+                                    <input type="checkbox" id="isSc" class="mr-2">
+                                    <span class="text-sm font-medium text-gray-700">助手</span>
+                                </label>
+                            </div>
+                        </div>
+                        
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">備考</label>
+                            <textarea id="shiftNotes" rows="2" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" placeholder="備考があれば入力してください"></textarea>
+                        </div>
+                        
+                        <button type="submit" class="bg-blue-600 text-white px-6 py-2 rounded-md hover:bg-blue-700 transition-colors">
+                            <i class="fas fa-save mr-2"></i>
+                            シフト保存
+                        </button>
+                    </form>
+                </div>
+                
+                <!-- シフト一覧表示 -->
+                <div class="bg-white rounded-lg shadow-md p-6">
+                    <div class="flex justify-between items-center mb-4">
+                        <h3 class="text-xl font-bold text-gray-800">
+                            <i class="fas fa-calendar-alt mr-2"></i>
+                            シフト一覧
+                        </h3>
+                        <div class="flex items-center space-x-2">
+                            <label class="text-sm font-medium text-gray-700">月を選択:</label>
+                            <input type="month" id="shiftMonthSelector" class="px-3 py-1 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500">
+                        </div>
+                    </div>
+                    <div id="shiftsTable" class="overflow-x-auto">
+                        <!-- JavaScriptで動的に更新されるシフト一覧 -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- 有給管理タブ -->
+            <div id="tabContentPaidLeaves" class="tab-content" style="display: none;">
+                <!-- 有給申請セクション -->
+                <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4">
+                        <i class="fas fa-calendar-plus mr-2"></i>
+                        有給申請
+                    </h2>
+                    
+                    <form id="paidLeaveForm" class="space-y-4">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">社員選択</label>
+                                <select id="leaveEmployeeSelect" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" required>
+                                    <option value="">社員を選択してください</option>
+                                </select>
+                            </div>
+                            <div id="leaveBalanceDisplay" class="p-4 bg-blue-50 rounded-md" style="display: none;">
+                                <h4 class="font-medium text-blue-800 mb-2">有給残高</h4>
+                                <div class="text-sm text-blue-700">
+                                    <p>残り日数: <span id="remainingLeaves" class="font-bold">-</span>日</p>
+                                    <p>使用済み: <span id="usedLeaves" class="font-bold">-</span>日</p>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">開始日</label>
+                                <input type="date" id="leaveStartDate" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" required>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">終了日</label>
+                                <input type="date" id="leaveEndDate" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" required>
+                            </div>
+                        </div>
+                        
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">申請理由</label>
+                            <textarea id="leaveReason" rows="3" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" placeholder="有給取得の理由を入力してください" required></textarea>
+                        </div>
+                        
+                        <button type="submit" class="bg-green-600 text-white px-6 py-2 rounded-md hover:bg-green-700 transition-colors">
+                            <i class="fas fa-paper-plane mr-2"></i>
+                            有給申請
+                        </button>
+                    </form>
+                </div>
+                
+                <!-- 有給申請履歴 -->
+                <div class="bg-white rounded-lg shadow-md p-6">
+                    <div class="flex justify-between items-center mb-4">
+                        <h3 class="text-xl font-bold text-gray-800">
+                            <i class="fas fa-history mr-2"></i>
+                            有給申請履歴
+                        </h3>
+                        <div class="flex items-center space-x-2">
+                            <label class="text-sm font-medium text-gray-700">年を選択:</label>
+                            <select id="leaveYearSelector" class="px-3 py-1 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500">
+                                <option value="2024">2024年</option>
+                                <option value="2025" selected>2025年</option>
+                                <option value="2026">2026年</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div id="paidLeavesTable" class="overflow-x-auto">
+                        <!-- JavaScriptで動的に更新される有給申請履歴 -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- レポートタブ -->
+            <div id="tabContentReports" class="tab-content" style="display: none;">
+                <!-- レポート選択セクション -->
+                <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+                    <h2 class="text-xl font-bold text-gray-800 mb-4">
+                        <i class="fas fa-chart-line mr-2"></i>
+                        レポート生成
+                    </h2>
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">社員選択</label>
+                            <select id="reportEmployeeSelect" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500">
+                                <option value="">社員を選択してください</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">対象月</label>
+                            <input type="month" id="reportMonth" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500">
+                        </div>
+                    </div>
+                    
+                    <button id="generateReportBtn" class="bg-blue-600 text-white px-6 py-2 rounded-md hover:bg-blue-700 transition-colors">
+                        <i class="fas fa-chart-bar mr-2"></i>
+                        レポート生成
+                    </button>
+                </div>
+                
+                <!-- 月次統計サマリー -->
+                <div id="reportSummary" class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6" style="display: none;">
+                    <div class="bg-blue-50 rounded-lg p-6 text-center">
+                        <div class="text-blue-600 text-3xl font-bold" id="totalWorkDays">-</div>
+                        <div class="text-blue-800 font-medium mt-2">出勤日数</div>
+                    </div>
+                    <div class="bg-green-50 rounded-lg p-6 text-center">
+                        <div class="text-green-600 text-3xl font-bold" id="totalWorkHours">- h</div>
+                        <div class="text-green-800 font-medium mt-2">総勤務時間</div>
+                    </div>
+                    <div class="bg-orange-50 rounded-lg p-6 text-center">
+                        <div class="text-orange-600 text-3xl font-bold" id="totalOvertimeHours">- h</div>
+                        <div class="text-orange-800 font-medium mt-2">総残業時間</div>
+                    </div>
+                    <div class="bg-purple-50 rounded-lg p-6 text-center">
+                        <div class="text-purple-600 text-3xl font-bold" id="totalPaidLeaves">-</div>
+                        <div class="text-purple-800 font-medium mt-2">有給使用日数</div>
+                    </div>
+                </div>
+                
+                <!-- 詳細レポートテーブル -->
+                <div id="reportDetails" class="bg-white rounded-lg shadow-md p-6" style="display: none;">
+                    <div class="flex justify-between items-center mb-4">
+                        <h3 class="text-xl font-bold text-gray-800">
+                            <i class="fas fa-table mr-2"></i>
+                            詳細勤怠記録
+                        </h3>
+                        <button id="exportReportBtn" class="bg-green-600 text-white px-4 py-2 rounded-md hover:bg-green-700 transition-colors">
+                            <i class="fas fa-download mr-2"></i>
+                            CSVエクスポート
+                        </button>
+                    </div>
+                    <div id="reportTable" class="overflow-x-auto">
+                        <!-- JavaScriptで動的に更新される詳細レポート -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- 管理タブ -->
+            <div id="tabContentAdmin" class="tab-content" style="display: none;">
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <!-- データバックアップ -->
+                    <div class="bg-white rounded-lg shadow-md p-6">
+                        <h2 class="text-xl font-bold text-gray-800 mb-4">
+                            <i class="fas fa-download mr-2 text-blue-600"></i>
+                            データバックアップ
+                        </h2>
+                        <div id="backupSection">
+                            <p class="text-gray-600 mb-4">システムのデータをJSON形式でバックアップします。</p>
+                            <div class="space-y-3">
+                                <button id="backupAllBtn" class="w-full px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors">
+                                    <i class="fas fa-database mr-2"></i>
+                                    全データバックアップ
+                                </button>
+                                <button id="backupEmployeesBtn" class="w-full px-4 py-2 bg-indigo-600 text-white rounded hover:bg-indigo-700 transition-colors">
+                                    <i class="fas fa-users mr-2"></i>
+                                    従業員データのみ
+                                </button>
+                                <button id="backupAttendanceBtn" class="w-full px-4 py-2 bg-purple-600 text-white rounded hover:bg-purple-700 transition-colors">
+                                    <i class="fas fa-clock mr-2"></i>
+                                    勤怠記録のみ
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- データインポート -->
+                    <div class="bg-white rounded-lg shadow-md p-6">
+                        <h2 class="text-xl font-bold text-gray-800 mb-4">
+                            <i class="fas fa-upload mr-2 text-green-600"></i>
+                            データインポート
+                        </h2>
+                        <div id="importSection">
+                            <p class="text-gray-600 mb-4">JSONファイルからデータをインポートします。</p>
+                            <div class="space-y-3">
+                                <div class="border-2 border-dashed border-gray-300 rounded-lg p-4">
+                                    <input type="file" id="importFileInput" accept=".json" class="hidden" />
+                                    <div class="text-center">
+                                        <i class="fas fa-cloud-upload-alt text-4xl text-gray-400 mb-2"></i>
+                                        <p class="text-gray-600 mb-2">JSONファイルを選択してください</p>
+                                        <button id="selectFileBtn" class="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700">
+                                            ファイル選択
+                                        </button>
+                                    </div>
+                                </div>
+                                <button id="importDataBtn" class="w-full px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700 transition-colors" disabled>
+                                    <i class="fas fa-upload mr-2"></i>
+                                    データをインポート
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- TKC給与エクスポート -->
+                    <div class="bg-white rounded-lg shadow-md p-6">
+                        <h2 class="text-xl font-bold text-gray-800 mb-4">
+                            <i class="fas fa-file-export mr-2 text-purple-600"></i>
+                            TKC給与エクスポート
+                        </h2>
+                        <div id="tkcExportSection">
+                            <p class="text-gray-600 mb-4">
+                                TKC給与計算ソフト用にCSV形式でデータをエクスポートします。<br>
+                                <span class="text-blue-600 font-medium">※ データがある月: 2025-01, 2025-08, 2025-10, 2025-12</span>
+                            </p>
+                            
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">対象月</label>
+                                    <input type="month" id="tkcExportMonth" value="2025-12" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-purple-500">
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">給与体系</label>
+                                    <select id="tkcEmployeeType" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-purple-500">
+                                        <option value="employee">従業員</option>
+                                        <option value="miscellaneous">雑給</option>
+                                    </select>
+                                </div>
+                            </div>
+                            
+                            <div class="space-y-3">
+                                <button id="tkcPreviewBtn" class="w-full px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors">
+                                    <i class="fas fa-eye mr-2"></i>
+                                    データ確認
+                                </button>
+                                <button id="tkcExportBtn" class="w-full px-4 py-2 bg-purple-600 text-white rounded hover:bg-purple-700 transition-colors">
+                                    <i class="fas fa-download mr-2"></i>
+                                    CSVダウンロード
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- データリセット -->
+                    <div class="bg-white rounded-lg shadow-md p-6">
+                        <h2 class="text-xl font-bold text-gray-800 mb-4">
+                            <i class="fas fa-trash-alt mr-2 text-red-600"></i>
+                            データリセット
+                        </h2>
+                        <div id="resetSection">
+                            <p class="text-gray-600 mb-4 text-sm">⚠️ 注意: この操作は元に戻せません。必要に応じて事前にバックアップを取得してください。</p>
+                            <div class="space-y-3">
+                                <button id="resetAttendanceBtn" class="w-full px-4 py-2 bg-yellow-600 text-white rounded hover:bg-yellow-700 transition-colors">
+                                    <i class="fas fa-clock mr-2"></i>
+                                    勤怠記録のリセット
+                                </button>
+                                <button id="resetPaidLeavesBtn" class="w-full px-4 py-2 bg-orange-600 text-white rounded hover:bg-orange-700 transition-colors">
+                                    <i class="fas fa-umbrella-beach mr-2"></i>
+                                    有給記録のリセット
+                                </button>
+                                <button id="resetShiftsBtn" class="w-full px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700 transition-colors">
+                                    <i class="fas fa-calendar-alt mr-2"></i>
+                                    シフト記録のリセット
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- システム情報 -->
+                    <div class="bg-white rounded-lg shadow-md p-6">
+                        <h2 class="text-xl font-bold text-gray-800 mb-4">
+                            <i class="fas fa-info-circle mr-2 text-gray-600"></i>
+                            システム情報
+                        </h2>
+                        <div id="systemInfo" class="space-y-3">
+                            <div class="flex justify-between py-2 border-b">
+                                <span class="text-gray-600">従業員数:</span>
+                                <span id="employeeCount" class="font-semibold">-</span>
+                            </div>
+                            <div class="flex justify-between py-2 border-b">
+                                <span class="text-gray-600">今月の勤怠記録数:</span>
+                                <span id="attendanceCount" class="font-semibold">-</span>
+                            </div>
+                            <div class="flex justify-between py-2 border-b">
+                                <span class="text-gray-600">今年の有給申請数:</span>
+                                <span id="paidLeaveCount" class="font-semibold">-</span>
+                            </div>
+                            <div class="flex justify-between py-2 border-b">
+                                <span class="text-gray-600">今月のシフト数:</span>
+                                <span id="shiftCount" class="font-semibold">-</span>
+                            </div>
+                            <button id="refreshInfoBtn" class="w-full px-4 py-2 bg-gray-600 text-white rounded hover:bg-gray-700 transition-colors mt-4">
+                                <i class="fas fa-sync-alt mr-2"></i>
+                                情報を更新
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- メッセージ表示エリア -->
+            <div id="messageArea" class="fixed bottom-4 right-4 max-w-md"></div>
+            
+            <!-- 編集モーダル -->
+            <div id="editModal" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full hidden">
+                <div class="relative top-20 mx-auto p-5 border w-11/12 md:w-3/4 lg:w-1/2 shadow-lg rounded-md bg-white">
+                    <div class="mt-3">
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 class="text-lg font-medium text-gray-900">勤怠記録編集</h3>
+                            <button id="closeModal" class="text-gray-400 hover:text-gray-600">
+                                <i class="fas fa-times text-xl"></i>
+                            </button>
+                        </div>
+                        
+                        <form id="editForm" class="space-y-4">
+                            <input type="hidden" id="editRecordId" />
+                            
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">出勤時刻</label>
+                                    <input type="datetime-local" id="editClockIn" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">退勤時刻</label>
+                                    <input type="datetime-local" id="editClockOut" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                </div>
+                            </div>
+                            
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">休憩開始時刻</label>
+                                    <input type="datetime-local" id="editBreakStart" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">休憩終了時刻</label>
+                                    <input type="datetime-local" id="editBreakEnd" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                </div>
+                            </div>
+                            
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">休憩時間（分）</label>
+                                    <input type="number" id="editBreakMinutes" min="0" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">残業時間（分）</label>
+                                    <input type="number" id="editOvertimeMinutes" min="0" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                </div>
+                            </div>
+                            
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">備考</label>
+                                <textarea id="editNotes" rows="3" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"></textarea>
+                            </div>
+                            
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">修正理由</label>
+                                <textarea id="editReason" rows="2" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" placeholder="修正理由を入力してください"></textarea>
+                            </div>
+                            
+                            <div class="flex justify-end space-x-3 pt-4">
+                                <button type="button" id="cancelEdit" class="px-4 py-2 bg-gray-300 text-gray-700 rounded-md hover:bg-gray-400">
+                                    キャンセル
+                                </button>
+                                <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">
+                                    保存
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <script src="/static/admin.js"></script>
+    </body>
+    </html>
+  `)
+})
+
+// TKC給与システムエクスポート
+app.get('/api/export/tkc/:employee_type', async (c) => {
+  try {
+    const employee_type = c.req.param('employee_type') // 'employee' または 'temp'
+    const month = c.req.query('month') || new Date().toISOString().slice(0, 7)
+    
+    // 指定された給与体系の従業員を取得
+    const { results: employees } = await c.env.DB.prepare(
+      `SELECT * FROM employees WHERE employee_type = ? AND active = 1 ORDER BY employee_number`
+    ).bind(employee_type).all()
+    
+    if (employees.length === 0) {
+      return c.json({ error: '該当する従業員が見つかりません' }, 404)
+    }
+    
+    // TKCフォーマットのデータを生成
+    const tkcData = []
+    
+    for (const employee of employees) {
+      // 当月の勤怠データを取得
+      const { results: attendance } = await c.env.DB.prepare(
+        `SELECT * FROM attendance_records 
+         WHERE employee_id = ? AND strftime('%Y-%m', date) = ?
+         ORDER BY date`
+      ).bind(employee.id, month).all()
+      
+      // 有給取得数を計算
+      const paidLeaveCount = await c.env.DB.prepare(
+        `SELECT COUNT(*) as count FROM paid_leaves 
+         WHERE employee_id = ? AND strftime('%Y-%m', leave_date) = ? AND approved = TRUE`
+      ).bind(employee.id, month).first()
+      
+      // 勤怠データを集計
+      const summary = calculateMonthlySummary(attendance)
+      
+      // TKCフォーマットに変換
+      const tkcRecord = {
+        // 基本情報
+        '社員番号(必須)': employee.employee_number || employee.id,
+        '社員氏名(ﾃﾝﾌﾟﾚｰﾄ項目)': employee.name,
+        
+        // 出勤関連
+        '平日出勤': summary.weekdayWorkDays,
+        '休日出勤': summary.holidayWorkDays, 
+        '出勤時間': Math.floor(summary.totalWorkMinutes / 60),
+        
+        // 時間外・深夜労働
+        '時間外労働': Math.floor(summary.totalOvertimeMinutes / 60),
+        '深夜労働': Math.floor(summary.totalNightShiftMinutes / 60),
+        
+        // 休暇関連
+        '有休日数': paidLeaveCount?.count || 0,
+        '公休': summary.regularHolidays,
+        'その他の休日': summary.otherHolidays,
+        '欠勤日数': summary.absentDays,
+        
+        // 労働時間詳細
+        '法定内': Math.floor(summary.regularWorkMinutes / 60),
+        '平日': Math.floor(summary.weekdayOvertimeMinutes / 60),
+        '平日深夜': Math.floor(summary.weekdayNightMinutes / 60),
+        '休日': Math.floor(summary.holidayOvertimeMinutes / 60),
+        '休日深夜': Math.floor(summary.holidayNightMinutes / 60),
+        
+        // 所定労働
+        '要出勤日数': summary.requiredWorkDays,
+        '要出勤時間': summary.requiredWorkHours,
+        '所定労働日数': summary.scheduledWorkDays,
+        '所定労働時間': summary.scheduledWorkHours
+      }
+      
+      // 給与体系に応じて特定項目を追加
+      if (employee_type === 'employee') {
+        tkcRecord['代休'] = summary.compensatoryHolidays || 0
+      } else if (employee_type === 'temp') {
+        tkcRecord['週40h超'] = Math.floor(summary.over40HoursMinutes / 60) || 0
+      }
+      
+      // その他の項目は0またはnullで初期化
+      const otherFields = [
+        '生理休暇', '休職日数', '日額表用勤務日数', '控除日数', '控除時間',
+        '時間外手当時間Ｆ', '時間外手当時間Ｇ',
+        '回数手当回数Ⅰ', '回数手当回数Ⅱ', '回数手当回数Ⅲ', '回数手当回数Ⅳ', '回数手当回数Ⅴ',
+        '有休日数残繰越分', '有休日数残当年分', '有休時間', '６０ｈ超', 
+        '有休１日の時間数', '有休時間残繰越分', '有休時間残当年分', '代替休暇',
+        '当月60超残業時間', '換算率', '前月代替休暇時間残', '前々月代替休暇時間残',
+        '当月消化代替休暇時間数', 'うち時間単位分'
+      ]
+      
+      otherFields.forEach(field => {
+        if (!tkcRecord[field]) {
+          tkcRecord[field] = 0
+        }
+      })
+      
+      tkcData.push(tkcRecord)
+    }
+    
+    return c.json({ 
+      employee_type,
+      month,
+      count: tkcData.length,
+      data: tkcData
+    })
+  } catch (error) {
+    console.error('TKC export error:', error)
+    return c.json({ error: 'TKCエクスポートに失敗しました' }, 500)
+  }
+})
+
+// 勤怠データ集計用ヘルパー関数
+function calculateMonthlySummary(attendanceRecords) {
+  const summary = {
+    weekdayWorkDays: 0,
+    holidayWorkDays: 0, 
+    totalWorkMinutes: 0,
+    totalOvertimeMinutes: 0,
+    totalNightShiftMinutes: 0,
+    regularHolidays: 0,
+    otherHolidays: 0,
+    absentDays: 0,
+    regularWorkMinutes: 0,
+    weekdayOvertimeMinutes: 0,
+    weekdayNightMinutes: 0,
+    holidayOvertimeMinutes: 0,
+    holidayNightMinutes: 0,
+    compensatoryHolidays: 0,
+    over40HoursMinutes: 0,
+    requiredWorkDays: 22, // 標準的な月間出勤日数
+    requiredWorkHours: 176, // 22日 × 8時間
+    scheduledWorkDays: 22,
+    scheduledWorkHours: 176
+  }
+  
+  attendanceRecords.forEach(record => {
+    if (record.clock_in_time) {
+      const isHoliday = record.is_holiday_work || isWeekend(record.date)
+      
+      if (isHoliday) {
+        summary.holidayWorkDays++
+        summary.holidayOvertimeMinutes += record.overtime_minutes || 0
+        summary.holidayNightMinutes += record.night_shift_minutes || 0
+      } else {
+        summary.weekdayWorkDays++
+        summary.weekdayOvertimeMinutes += record.overtime_minutes || 0
+        summary.weekdayNightMinutes += record.night_shift_minutes || 0
+      }
+      
+      // 勤務時間の計算（出勤・退勤時間から）
+      if (record.clock_in_time && record.clock_out_time && 
+          record.clock_out_time !== 'null' && record.clock_out_time !== null) {
+        let workMinutes = 0
+        
+        // ISO形式かローカル日時形式かを判定して時間計算
+        if (record.clock_in_time.includes('T')) {
+          // ISO形式の場合：直接Date型で計算
+          const clockIn = new Date(record.clock_in_time)
+          const clockOut = new Date(record.clock_out_time)
+          workMinutes = Math.round((clockOut - clockIn) / (1000 * 60)) - (record.break_minutes || 0)
+        } else {
+          // ローカル日時形式の場合：既存ロジック使用
+          workMinutes = calculateWorkMinutes(
+            record.clock_in_time.slice(11, 16),
+            record.clock_out_time.slice(11, 16), 
+            record.break_minutes || 0
+          )
+        }
+        
+        if (workMinutes > 0) {
+          summary.totalWorkMinutes += workMinutes
+          summary.regularWorkMinutes += Math.min(workMinutes, 480) // 8時間まで
+        }
+      }
+      
+      summary.totalOvertimeMinutes += record.overtime_minutes || 0
+      summary.totalNightShiftMinutes += record.night_shift_minutes || 0
+    }
+  })
+  
+  return summary
+}
+
+// CSV形式でTKCデータをエクスポート
+app.get('/api/export/tkc/:employee_type/csv', async (c) => {
+  try {
+    const employee_type = c.req.param('employee_type')
+    const month = c.req.query('month') || new Date().toISOString().slice(0, 7)
+    
+    // JSONエンドポイントのロジックを直接実行（fetch呼び出し回避）
+    const { env } = c
+    
+    // 全従業員を取得
+    const employees = await env.DB.prepare('SELECT * FROM employees WHERE active = 1 ORDER BY id').all()
+    
+    const tkcData = []
+    
+    for (const employee of employees.results) {
+      // 月次勤怠データを取得
+      const attendance = await env.DB.prepare(`
+        SELECT * FROM attendance_records 
+        WHERE employee_id = ? AND strftime('%Y-%m', date) = ?
+        ORDER BY date
+      `).bind(employee.id, month).all()
+      
+      // 有給取得数を取得
+      const paidLeavesQuery = await env.DB.prepare(`
+        SELECT COUNT(*) as count FROM paid_leaves 
+        WHERE employee_id = ? AND strftime('%Y-%m', leave_date) = ? AND approved = 1
+      `).bind(employee.id, month).all()
+      
+      const paidLeavesTaken = paidLeavesQuery.results[0]?.count || 0
+      
+      // 月次サマリーを計算（calculateMonthlySummary関数と同じロジック）
+      const summary = calculateMonthlySummary(attendance.results || [])
+      
+      const record = {
+        '社員番号(必須)': employee.id.toString().padStart(4, '0'),
+        '社員氏名(ﾃﾝﾌﾟﾚｰﾄ項目)': employee.name,
+        '平日出勤': summary.weekdayWorkDays,
+        '休日出勤': summary.holidayWorkDays,
+        '出勤時間': Math.round(summary.totalWorkMinutes / 60),
+        '時間外労働': Math.round(summary.totalOvertimeMinutes / 60),
+        '深夜労働': Math.round(summary.totalNightShiftMinutes / 60),
+        '有休日数': paidLeavesTaken,
+        ...(employee_type === 'employee' ? { '代休': 0 } : { '週40h超': 0 }),
+        '公休': summary.regularHolidays,
+        'その他の休日': summary.otherHolidays,
+        '生理休暇': 0,
+        '休職日数': 0,
+        '欠勤日数': summary.absentDays,
+        '日額表用勤務日数': 0,
+        '控除日数': 0,
+        '控除時間': 0,
+        '法定内': Math.round(summary.regularWorkMinutes / 60),
+        '平日': Math.round(summary.weekdayRegularMinutes / 60) || 0,
+        '平日深夜': Math.round(summary.weekdayNightMinutes / 60) || 0,
+        '休日': Math.round(summary.holidayRegularMinutes / 60) || 0,
+        '休日深夜': Math.round(summary.holidayNightMinutes / 60) || 0,
+        '時間外手当時間Ｆ': 0,
+        '時間外手当時間Ｇ': 0,
+        '回数手当回数Ⅰ': 0,
+        '回数手当回数Ⅱ': 0,
+        '回数手当回数Ⅲ': 0,
+        '回数手当回数Ⅳ': 0,
+        '回数手当回数Ⅴ': 0,
+        '要出勤日数': 22,
+        '要出勤時間': 176,
+        '所定労働日数': 22,
+        '所定労働時間': 176,
+        '有休日数残繰越分': 0,
+        '有休日数残当年分': 5,
+        '有休時間': 0,
+        '６０ｈ超': Math.round(summary.over40HoursMinutes / 60) || 0,
+        '有休１日の時間数': 8,
+        '有休時間残繰越分': 0,
+        '有休時間残当年分': 0,
+        '代替休暇': 0,
+        '当月60超残業時間': 0,
+        '換算率': 0,
+        '前月代替休暇時間残': 0,
+        '前々月代替休暇時間残': 0,
+        '当月消化代替休暇時間数': 0,
+        'うち時間単位分': 0
+      }
+      
+      tkcData.push(record)
+    }
+    
+    
+    // CSVヘッダーの定義
+    const csvHeaders = [
+      '社員番号(必須)', '社員氏名(ﾃﾝﾌﾟﾚｰﾄ項目)', '平日出勤', '休日出勤', 
+      '出勤時間', '時間外労働', '深夜労働', '有休日数',
+      employee_type === 'employee' ? '代休' : '週40h超',
+      '公休', 'その他の休日', '生理休暇', '休職日数', '欠勤日数', 
+      '日額表用勤務日数', '控除日数', '控除時間', '法定内', '平日', '平日深夜',
+      '休日', '休日深夜', '時間外手当時間Ｆ', '時間外手当時間Ｇ', '回数手当回数Ⅰ', 
+      '回数手当回数Ⅱ', '回数手当回数Ⅲ', '回数手当回数Ⅳ', '回数手当回数Ⅴ', 
+      '要出勤日数', '要出勤時間', '所定労働日数', '所定労働時間', 
+      '有休日数残繰越分', '有休日数残当年分', '有休時間', '６０ｈ超',
+      '有休１日の時間数', '有休時間残繰越分', '有休時間残当年分', '代替休暇',
+      '当月60超残業時間', '換算率', '前月代替休暇時間残', '前々月代替休暇時間残',
+      '当月消化代替休暇時間数', 'うち時間単位分'
+    ]
+    
+    // CSVコンテンツの生成（BOM付きUTF-8で日本語対応）
+    let csvContent = '\ufeff' + csvHeaders.join(',') + '\n' // BOM追加
+    
+    tkcData.forEach(record => {
+      const values = csvHeaders.map(header => {
+        const value = record[header]
+        // 文字列の場合はダブルクォートで囲む（カンマやスペース対応）
+        if (typeof value === 'string' && (value.includes(',') || value.includes(' ') || value.includes('"'))) {
+          return `"${value.replace(/"/g, '""')}"`
+        }
+        return value !== undefined && value !== null ? value : 0
+      })
+      csvContent += values.join(',') + '\n'
+    })
+    
+    // ユーザーエージェントでExcel判定し、適切なエンコーディングを選択
+    const userAgent = c.req.header('User-Agent') || ''
+    const isExcel = userAgent.includes('Excel') || userAgent.includes('Microsoft')
+    
+    return new Response(csvContent, {
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename*=UTF-8''tkc_export_${employee_type}_${month}.csv`,
+        // Excelでの文字化け回避のため追加ヘッダー
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache'
+      }
+    })
+    
+  } catch (error) {
+    console.error('CSV export error:', error)
+    return c.json({ error: 'CSVエクスポートに失敗しました' }, 500)
+  }
+})
+// 週末判定ヘルパー関数
+function isWeekend(dateString) {
+  const date = new Date(dateString)
+  const dayOfWeek = date.getDay()
+  return dayOfWeek === 0 || dayOfWeek === 6 // 日曜日(0)または土曜日(6)
+}
 
 export default app

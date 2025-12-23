@@ -1,0 +1,56 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* カスタムスタイル */
+.tab-button.active {
+    @apply text-blue-600 bg-blue-50;
+}
+
+.tab-content {
+    @apply block;
+}
+
+.tab-content[style*="display: none"] {
+    @apply hidden;
+}
+
+/* メッセージ表示用のアニメーション */
+.message-fade-in {
+    animation: fadeIn 0.3s ease-in-out;
+}
+
+.message-fade-out {
+    animation: fadeOut 0.3s ease-in-out;
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; transform: translateY(-10px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes fadeOut {
+    from { opacity: 1; transform: translateY(0); }
+    to { opacity: 0; transform: translateY(-10px); }
+}
+
+/* レスポンシブ対応 */
+@media (max-width: 768px) {
+    .container {
+        @apply px-2;
+    }
+    
+    .tab-button {
+        @apply text-xs px-2 py-1;
+    }
+}
+
+/* 打刻ボタンのアニメーション */
+.clock-button:hover {
+    transform: scale(1.05);
+    transition: transform 0.2s ease-in-out;
+}
+
+.clock-button:active {
+    transform: scale(0.95);
+}
