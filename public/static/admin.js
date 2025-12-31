@@ -1777,8 +1777,16 @@ class AdminApp {
         });
         
         // フォーム送信
-        document.getElementById('employeeForm').addEventListener('submit', async (e) => {
+        const form = document.getElementById('employeeForm');
+        console.log('=== Form submit event listener being added ===');
+        console.log('Form element:', form);
+        
+        form.addEventListener('submit', async (e) => {
+            console.log('=== FORM SUBMIT EVENT FIRED ===');
+            console.log('Event:', e);
             e.preventDefault();
+            e.stopPropagation();
+            console.log('preventDefault called');
             
             const formData = {
                 employee_number: document.getElementById('employeeNumber').value,
@@ -1797,6 +1805,11 @@ class AdminApp {
                 const url = isEdit ? `/api/employees/${employee.id}` : '/api/employees';
                 const method = isEdit ? 'PUT' : 'POST';
                 
+                console.log('=== Sending API request ===');
+                console.log('URL:', url);
+                console.log('Method:', method);
+                console.log('Data:', formData);
+                
                 const response = await fetch(url, {
                     method: method,
                     headers: {
@@ -1805,6 +1818,10 @@ class AdminApp {
                     },
                     body: JSON.stringify(formData)
                 });
+                
+                console.log('=== API response received ===');
+                console.log('Response status:', response.status);
+                console.log('Response OK:', response.ok);
                 
                 if (!response.ok) {
                     const error = await response.json();
