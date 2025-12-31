@@ -1696,10 +1696,21 @@ class AdminApp {
     }
     
     initializeEmployeeManagement() {
+        console.log('=== initializeEmployeeManagement called ===');
+        
         // 従業員追加ボタンのイベントリスナー
         const addBtn = document.getElementById('addEmployeeBtn');
         if (addBtn) {
-            addBtn.addEventListener('click', () => this.showEmployeeModal());
+            // 既存のイベントリスナーを削除するために、新しいボタンに置き換え
+            const newAddBtn = addBtn.cloneNode(true);
+            addBtn.parentNode.replaceChild(newAddBtn, addBtn);
+            
+            // 新しいボタンにイベントリスナーを追加
+            newAddBtn.addEventListener('click', () => {
+                console.log('=== Add employee button clicked ===');
+                this.showEmployeeModal();
+            });
+            console.log('Employee add button event listener registered');
         }
         
         // 初期データ読み込み
