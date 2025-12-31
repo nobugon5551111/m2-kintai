@@ -335,6 +335,9 @@ class AdminApp {
             // レポートの社員選択
             this.updateReportEmployeeSelect();
             
+            // 従業員管理テーブルの更新（管理タブ用）
+            this.displayEmployees(this.employees);
+            
         } catch (error) {
             console.error('Error loading employees:', error);
             this.showMessage('社員一覧の取得に失敗しました', 'error');
@@ -1648,24 +1651,6 @@ class AdminApp {
     }
     
     // === 従業員管理機能 ===
-    async loadEmployees() {
-        try {
-            const response = await fetch('/api/employees', {
-                headers: { Authorization: `Bearer ${this.sessionToken}` }
-            });
-            
-            if (!response.ok) {
-                throw new Error('従業員データの取得に失敗しました');
-            }
-            
-            const data = await response.json();
-            this.displayEmployees(data.employees);
-            
-        } catch (error) {
-            console.error('Error loading employees:', error);
-            this.showMessage('従業員データの読み込みに失敗しました', 'error');
-        }
-    }
     
     displayEmployees(employees) {
         const tbody = document.getElementById('employeeTableBody');
