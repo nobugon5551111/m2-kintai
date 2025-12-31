@@ -1498,12 +1498,6 @@ app.get('/', (c) => {
                 </form>
                 
                 <div id="errorMessage" class="mt-4 hidden p-3 bg-red-100 border border-red-400 text-red-700 rounded"></div>
-                
-                <div class="mt-8 text-center text-sm text-gray-600">
-                    <p>デフォルトアカウント:</p>
-                    <p>管理者: admin / admin123</p>
-                    <p>従業員: [従業員名] / 123456</p>
-                </div>
             </div>
         </div>
         
