@@ -1707,6 +1707,16 @@ class AdminApp {
     }
     
     showEmployeeModal(employee = null) {
+        console.log('=== showEmployeeModal called ===');
+        console.log('Employee:', employee);
+        
+        // 既存のモーダルを削除（重複防止）
+        const existingModal = document.querySelector('.fixed.inset-0.bg-black.bg-opacity-50');
+        if (existingModal) {
+            console.log('Removing existing modal');
+            existingModal.remove();
+        }
+        
         const isEdit = employee !== null;
         const title = isEdit ? '従業員編集' : '新規従業員追加';
         
