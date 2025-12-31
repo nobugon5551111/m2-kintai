@@ -1683,10 +1683,10 @@ class AdminApp {
                     </span>
                 </td>
                 <td class="px-4 py-3 text-sm">
-                    <button onclick="adminApp.editEmployee(${employee.id})" class="text-blue-600 hover:text-blue-900 mr-3">
+                    <button onclick="console.log('Edit button clicked for employee:', ${employee.id}); adminApp.editEmployee(${employee.id})" class="text-blue-600 hover:text-blue-900 mr-3">
                         <i class="fas fa-edit"></i> 編集
                     </button>
-                    <button onclick="adminApp.deleteEmployee(${employee.id})" class="text-red-600 hover:text-red-900">
+                    <button onclick="console.log('Delete button clicked for employee:', ${employee.id}); adminApp.deleteEmployee(${employee.id})" class="text-red-600 hover:text-red-900">
                         <i class="fas fa-trash"></i> 削除
                     </button>
                 </td>
@@ -1889,17 +1889,26 @@ class AdminApp {
     }
     
     async editEmployee(employeeId) {
+        console.log('=== editEmployee called ===');
+        console.log('Employee ID:', employeeId);
+        console.log('Session token:', this.sessionToken ? 'present' : 'missing');
+        
         try {
             const response = await fetch('/api/employees', {
                 headers: { Authorization: `Bearer ${this.sessionToken}` }
             });
+            
+            console.log('Employees list response:', response.status);
             
             if (!response.ok) {
                 throw new Error('従業員データの取得に失敗しました');
             }
             
             const data = await response.json();
+            console.log('Total employees:', data.employees.length);
+            
             const employee = data.employees.find(emp => emp.id === employeeId);
+            console.log('Found employee:', employee);
             
             if (employee) {
                 this.showEmployeeModal(employee);
@@ -1914,9 +1923,15 @@ class AdminApp {
     }
     
     async deleteEmployee(employeeId) {
+        console.log('=== deleteEmployee called ===');
+        console.log('Employee ID:', employeeId);
+        
         if (!confirm('この従業員を削除してもよろしいですか？\n※データは論理削除され、復旧可能です。')) {
+            console.log('Delete cancelled by user');
             return;
         }
+        
+        console.log('Delete confirmed, proceeding...');
         
         try {
             const response = await fetch(`/api/employees/${employeeId}`, {
@@ -1924,12 +1939,16 @@ class AdminApp {
                 headers: { Authorization: `Bearer ${this.sessionToken}` }
             });
             
+            console.log('Delete response status:', response.status);
+            
             if (!response.ok) {
                 throw new Error('削除に失敗しました');
             }
             
             this.showMessage('従業員を削除しました', 'success');
-            this.loadEmployees();
+            console.log('Calling loadEmployees after delete...');
+            await this.loadEmployees();
+            console.log('loadEmployees completed');
             
         } catch (error) {
             console.error('Error deleting employee:', error);
