@@ -306,12 +306,16 @@ class AdminApp {
     }
     
     async loadEmployees() {
+        console.log('=== loadEmployees() START ===');
         try {
+            console.log('Fetching /api/employees with token:', this.sessionToken ? 'present' : 'missing');
             const response = await axios.get('/api/employees', {
                 headers: { Authorization: `Bearer ${this.sessionToken}` }
             });
             
+            console.log('API response received:', response.data);
             this.employees = response.data.employees;
+            console.log('Employees array length:', this.employees.length);
             
             // メイン社員選択
             const select = document.getElementById('employeeSelect');
@@ -336,10 +340,13 @@ class AdminApp {
             this.updateReportEmployeeSelect();
             
             // 従業員管理テーブルの更新（管理タブ用）
+            console.log('Calling displayEmployees with', this.employees.length, 'employees');
             this.displayEmployees(this.employees);
+            console.log('=== loadEmployees() END ===');
             
         } catch (error) {
             console.error('Error loading employees:', error);
+            console.error('Error details:', error.response || error.stack);
             this.showMessage('社員一覧の取得に失敗しました', 'error');
         }
     }
