@@ -1630,8 +1630,7 @@ class AdminApp {
             const blob = await response.blob();
             const downloadUrl = window.URL.createObjectURL(blob);
             
-            // ダウンロードリンクにUTF-8指定を追加
-            link.setAttribute('download', filename);
+            // ダウンロードファイル名を設定（既に1617行目で設定済み）
             link.href = downloadUrl;
             
             document.body.appendChild(link);
@@ -1645,6 +1644,240 @@ class AdminApp {
         } catch (error) {
             console.error('TKC export error:', error);
             this.showMessage('CSVエクスポートに失敗しました', 'error');
+        }
+    }
+    
+    // === 従業員管理機能 ===
+    async loadEmployees() {
+        try {
+            const response = await fetch('/api/employees', {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            if (!response.ok) {
+                throw new Error('従業員データの取得に失敗しました');
+            }
+            
+            const data = await response.json();
+            this.displayEmployees(data.employees);
+            
+        } catch (error) {
+            console.error('Error loading employees:', error);
+            this.showMessage('従業員データの読み込みに失敗しました', 'error');
+        }
+    }
+    
+    displayEmployees(employees) {
+        const tbody = document.getElementById('employeeTableBody');
+        if (!tbody) return;
+        
+        tbody.innerHTML = '';
+        
+        employees.forEach(employee => {
+            const row = document.createElement('tr');
+            row.innerHTML = `
+                <td class="px-4 py-3 text-sm text-gray-900">${employee.employee_number || '未設定'}</td>
+                <td class="px-4 py-3 text-sm text-gray-900">${employee.name}</td>
+                <td class="px-4 py-3 text-sm text-gray-900">${employee.department || '未設定'}</td>
+                <td class="px-4 py-3 text-sm text-gray-900">${employee.position || '未設定'}</td>
+                <td class="px-4 py-3 text-sm">
+                    <span class="px-2 py-1 text-xs rounded-full ${employee.active ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}">
+                        ${employee.active ? '有効' : '無効'}
+                    </span>
+                </td>
+                <td class="px-4 py-3 text-sm">
+                    <button onclick="adminApp.editEmployee(${employee.id})" class="text-blue-600 hover:text-blue-900 mr-3">
+                        <i class="fas fa-edit"></i> 編集
+                    </button>
+                    <button onclick="adminApp.deleteEmployee(${employee.id})" class="text-red-600 hover:text-red-900">
+                        <i class="fas fa-trash"></i> 削除
+                    </button>
+                </td>
+            `;
+            tbody.appendChild(row);
+        });
+    }
+    
+    initializeEmployeeManagement() {
+        // 従業員追加ボタンのイベントリスナー
+        const addBtn = document.getElementById('addEmployeeBtn');
+        if (addBtn) {
+            addBtn.addEventListener('click', () => this.showEmployeeModal());
+        }
+        
+        // 初期データ読み込み
+        this.loadEmployees();
+    }
+    
+    showEmployeeModal(employee = null) {
+        const isEdit = employee !== null;
+        const title = isEdit ? '従業員編集' : '新規従業員追加';
+        
+        const modal = document.createElement('div');
+        modal.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50';
+        modal.innerHTML = `
+            <div class="bg-white rounded-lg p-6 w-full max-w-md mx-4">
+                <h3 class="text-lg font-bold mb-4">${title}</h3>
+                <form id="employeeForm">
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-2">社員番号</label>
+                        <input type="text" id="employeeNumber" class="w-full p-2 border border-gray-300 rounded-md" 
+                               value="${employee?.employee_number || ''}" placeholder="自動生成されます">
+                    </div>
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-2">氏名 *</label>
+                        <input type="text" id="employeeName" class="w-full p-2 border border-gray-300 rounded-md" 
+                               value="${employee?.name || ''}" required>
+                    </div>
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-2">メールアドレス *</label>
+                        <input type="email" id="employeeEmail" class="w-full p-2 border border-gray-300 rounded-md" 
+                               value="${employee?.email || ''}" required>
+                    </div>
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-2">部署</label>
+                        <input type="text" id="employeeDepartment" class="w-full p-2 border border-gray-300 rounded-md" 
+                               value="${employee?.department || ''}" placeholder="例: 営業部">
+                    </div>
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-2">役職</label>
+                        <input type="text" id="employeePosition" class="w-full p-2 border border-gray-300 rounded-md" 
+                               value="${employee?.position || ''}" placeholder="例: 主任">
+                    </div>
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-2">雇用形態</label>
+                        <select id="employeeType" class="w-full p-2 border border-gray-300 rounded-md">
+                            <option value="employee" ${employee?.employee_type === 'employee' ? 'selected' : ''}>正社員</option>
+                            <option value="miscellaneous" ${employee?.employee_type === 'miscellaneous' ? 'selected' : ''}>雑給</option>
+                        </select>
+                    </div>
+                    ${isEdit ? `
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-2">ステータス</label>
+                        <select id="employeeActive" class="w-full p-2 border border-gray-300 rounded-md">
+                            <option value="1" ${employee?.active ? 'selected' : ''}>有効</option>
+                            <option value="0" ${!employee?.active ? 'selected' : ''}>無効</option>
+                        </select>
+                    </div>
+                    ` : ''}
+                    <div class="flex justify-end space-x-3">
+                        <button type="button" id="cancelEmployeeBtn" class="px-4 py-2 bg-gray-300 text-gray-700 rounded-md hover:bg-gray-400">
+                            キャンセル
+                        </button>
+                        <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">
+                            ${isEdit ? '更新' : '追加'}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        `;
+        
+        document.body.appendChild(modal);
+        
+        // キャンセルボタン
+        document.getElementById('cancelEmployeeBtn').addEventListener('click', () => {
+            document.body.removeChild(modal);
+        });
+        
+        // フォーム送信
+        document.getElementById('employeeForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const formData = {
+                employee_number: document.getElementById('employeeNumber').value,
+                name: document.getElementById('employeeName').value,
+                email: document.getElementById('employeeEmail').value,
+                department: document.getElementById('employeeDepartment').value,
+                position: document.getElementById('employeePosition').value,
+                employee_type: document.getElementById('employeeType').value,
+            };
+            
+            if (isEdit) {
+                formData.active = document.getElementById('employeeActive').value === '1';
+            }
+            
+            try {
+                const url = isEdit ? `/api/employees/${employee.id}` : '/api/employees';
+                const method = isEdit ? 'PUT' : 'POST';
+                
+                const response = await fetch(url, {
+                    method: method,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${this.sessionToken}`
+                    },
+                    body: JSON.stringify(formData)
+                });
+                
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.error || '保存に失敗しました');
+                }
+                
+                document.body.removeChild(modal);
+                this.showMessage(`従業員を${isEdit ? '更新' : '追加'}しました`, 'success');
+                this.loadEmployees();
+                
+            } catch (error) {
+                console.error('Error saving employee:', error);
+                this.showMessage(error.message, 'error');
+            }
+        });
+        
+        // モーダル外クリックで閉じる
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) {
+                document.body.removeChild(modal);
+            }
+        });
+    }
+    
+    async editEmployee(employeeId) {
+        try {
+            const response = await fetch('/api/employees', {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            if (!response.ok) {
+                throw new Error('従業員データの取得に失敗しました');
+            }
+            
+            const data = await response.json();
+            const employee = data.employees.find(emp => emp.id === employeeId);
+            
+            if (employee) {
+                this.showEmployeeModal(employee);
+            } else {
+                this.showMessage('従業員が見つかりません', 'error');
+            }
+            
+        } catch (error) {
+            console.error('Error loading employee:', error);
+            this.showMessage('従業員データの読み込みに失敗しました', 'error');
+        }
+    }
+    
+    async deleteEmployee(employeeId) {
+        if (!confirm('この従業員を削除してもよろしいですか？\n※データは論理削除され、復旧可能です。')) {
+            return;
+        }
+        
+        try {
+            const response = await fetch(`/api/employees/${employeeId}`, {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            if (!response.ok) {
+                throw new Error('削除に失敗しました');
+            }
+            
+            this.showMessage('従業員を削除しました', 'success');
+            this.loadEmployees();
+            
+        } catch (error) {
+            console.error('Error deleting employee:', error);
+            this.showMessage(error.message, 'error');
         }
     }
     
@@ -1681,7 +1914,9 @@ class AdminApp {
                     break;
                     
                 case 'admin':
-                    // 管理タブは既に初期化で読み込み済み
+                    // 管理タブの初期化
+                    this.initializeEmployeeManagement();
+                    this.initializeTkcExport();
                     break;
             }
         } catch (error) {

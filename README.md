@@ -20,11 +20,11 @@
 - 💼 **TKCエクスポート機能**: TKC給与ソフト用CSVエクスポート（UTF-8 BOM対応）
 
 ## 公開URL
-- **認証機能付き完全版**: https://3000-ialrgop9gnfqnd4s9q89g-6532622b.e2b.dev
+- **認証機能付き完全版**: https://3000-ieq6lo1e2hsn4rvge4ely-cc2fbc16.sandbox.novita.ai
   - **ログイン画面**: `/` (管理者・従業員用統一ログイン)
   - **管理者ダッシュボード**: `/dashboard` (認証後自動リダイレクト)
   - **従業員打刻画面**: `/employee` (認証後自動リダイレクト)
-- **バックアップダウンロード**: https://page.gensparksite.com/project_backups/tooluse_G5GOGZY8QXu_dm7pCxyeTQ.tar.gz
+- **バックアップ**: https://www.genspark.ai/api/files/s/yndYA5kW
 - **TKCエクスポート機能**: ✅ 文字化け修正済み（UTF-8 BOM対応）
 
 ## 🔐 認証・ユーザー管理機能
@@ -333,7 +333,7 @@ curl -H "Authorization: Bearer YOUR_TOKEN" \
 - **データベース**: ローカルD1（開発環境）+ 認証テーブル
 - **機能状況**: 認証・管理者修正機能含む全機能実装完了・動作確認済み
 - **セキュリティ**: パスワードハッシュ化・セッション管理・権限制御
-- **最終更新**: 2025-12-23 (TKCエクスポート機能追加・文字化け解決)
+- **最終更新**: 2025-12-31 (プロジェクト復元・再デプロイ)
 - **バックアップ**: tar.gz形式で保存済み（認証機能込み）
 
 ## 🔧 バックアップ・復元手順

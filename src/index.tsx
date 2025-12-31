@@ -52,8 +52,16 @@ const app = new Hono<{ Bindings: Bindings }>()
 // CORS設定
 app.use('/api/*', cors())
 
-// 静的ファイル配信
-app.use('/static/*', serveStatic({ root: './public' }))
+// 静的ファイル配信（キャッシュ制御付き）
+app.use('/static/*', async (c, next) => {
+  await next()
+  // JavaScriptファイルはキャッシュを無効化
+  if (c.req.path.endsWith('.js')) {
+    c.header('Cache-Control', 'no-cache, no-store, must-revalidate')
+    c.header('Pragma', 'no-cache')
+    c.header('Expires', '0')
+  }
+}, serveStatic({ root: './public' }))
 
 // レンダリング設定（削除）
 // app.use(renderer)
@@ -258,6 +266,206 @@ app.get('/api/employees', async (c) => {
   } catch (error) {
     console.error('Error fetching employees:', error)
     return c.json({ error: 'Failed to fetch employees' }, 500)
+  }
+})
+
+// 従業員追加（管理者のみ）
+app.post('/api/employees', async (c) => {
+  try {
+    // 認証確認
+    const authHeader = c.req.header('Authorization')
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Unauthorized' }, 401)
+    }
+    
+    const token = authHeader.split(' ')[1]
+    const session = await c.env.DB.prepare(
+      'SELECT * FROM sessions WHERE session_token = ?'
+    ).bind(token).first()
+    
+    if (!session || session.role !== 'admin') {
+      return c.json({ error: 'Admin access required' }, 403)
+    }
+
+    const { 
+      employee_number, 
+      name, 
+      email, 
+      department, 
+      position, 
+      employee_type = 'employee',
+      hourly_wage,
+      monthly_salary
+    } = await c.req.json()
+
+    // 必須項目チェック
+    if (!name || !email) {
+      return c.json({ error: '名前とメールアドレスは必須です' }, 400)
+    }
+
+    // 社員番号の重複チェック
+    if (employee_number) {
+      const existing = await c.env.DB.prepare(
+        'SELECT id FROM employees WHERE employee_number = ?'
+      ).bind(employee_number).first()
+      
+      if (existing) {
+        return c.json({ error: '社員番号が既に使用されています' }, 400)
+      }
+    }
+
+    // メールアドレスの重複チェック
+    const emailExists = await c.env.DB.prepare(
+      'SELECT id FROM employees WHERE email = ?'
+    ).bind(email).first()
+    
+    if (emailExists) {
+      return c.json({ error: 'メールアドレスが既に使用されています' }, 400)
+    }
+
+    // 新しい社員番号を生成（指定されていない場合）
+    let newEmployeeNumber = employee_number
+    if (!newEmployeeNumber) {
+      const maxEmployee = await c.env.DB.prepare(
+        'SELECT MAX(CAST(employee_number as INTEGER)) as max_num FROM employees WHERE employee_number REGEXP "^[0-9]+$"'
+      ).first()
+      
+      const nextNumber = (maxEmployee?.max_num || 0) + 1
+      newEmployeeNumber = nextNumber.toString().padStart(4, '0')
+    }
+
+    // 従業員を追加
+    const result = await c.env.DB.prepare(
+      `INSERT INTO employees (
+        employee_number, name, email, department, position, 
+        employee_type, hourly_wage, monthly_salary, active, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+    ).bind(
+      newEmployeeNumber, name, email, department || null, position || null,
+      employee_type, hourly_wage || null, monthly_salary || null,
+      new Date().toISOString(), new Date().toISOString()
+    ).run()
+
+    return c.json({
+      success: true,
+      employee: {
+        id: result.meta.last_row_id,
+        employee_number: newEmployeeNumber,
+        name,
+        email,
+        department,
+        position,
+        employee_type,
+        hourly_wage,
+        monthly_salary
+      }
+    })
+
+  } catch (error) {
+    console.error('Error adding employee:', error)
+    return c.json({ error: 'Failed to add employee' }, 500)
+  }
+})
+
+// 従業員更新（管理者のみ）
+app.put('/api/employees/:id', async (c) => {
+  try {
+    // 認証確認
+    const authHeader = c.req.header('Authorization')
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Unauthorized' }, 401)
+    }
+    
+    const token = authHeader.split(' ')[1]
+    const session = await c.env.DB.prepare(
+      'SELECT * FROM sessions WHERE session_token = ?'
+    ).bind(token).first()
+    
+    if (!session || session.role !== 'admin') {
+      return c.json({ error: 'Admin access required' }, 403)
+    }
+
+    const employeeId = c.req.param('id')
+    const { 
+      employee_number, 
+      name, 
+      email, 
+      department, 
+      position, 
+      employee_type,
+      hourly_wage,
+      monthly_salary,
+      active
+    } = await c.req.json()
+
+    // 従業員存在確認
+    const existing = await c.env.DB.prepare(
+      'SELECT * FROM employees WHERE id = ?'
+    ).bind(employeeId).first()
+    
+    if (!existing) {
+      return c.json({ error: '従業員が見つかりません' }, 404)
+    }
+
+    // 更新実行
+    await c.env.DB.prepare(
+      `UPDATE employees SET 
+        employee_number = ?, name = ?, email = ?, department = ?, position = ?,
+        employee_type = ?, hourly_wage = ?, monthly_salary = ?, active = ?, updated_at = ?
+       WHERE id = ?`
+    ).bind(
+      employee_number, name, email, department, position,
+      employee_type, hourly_wage, monthly_salary, active ? 1 : 0,
+      new Date().toISOString(), employeeId
+    ).run()
+
+    return c.json({ success: true, message: '従業員情報を更新しました' })
+
+  } catch (error) {
+    console.error('Error updating employee:', error)
+    return c.json({ error: 'Failed to update employee' }, 500)
+  }
+})
+
+// 従業員削除（管理者のみ）
+app.delete('/api/employees/:id', async (c) => {
+  try {
+    // 認証確認
+    const authHeader = c.req.header('Authorization')
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Unauthorized' }, 401)
+    }
+    
+    const token = authHeader.split(' ')[1]
+    const session = await c.env.DB.prepare(
+      'SELECT * FROM sessions WHERE session_token = ?'
+    ).bind(token).first()
+    
+    if (!session || session.role !== 'admin') {
+      return c.json({ error: 'Admin access required' }, 403)
+    }
+
+    const employeeId = c.req.param('id')
+
+    // 従業員存在確認
+    const existing = await c.env.DB.prepare(
+      'SELECT * FROM employees WHERE id = ?'
+    ).bind(employeeId).first()
+    
+    if (!existing) {
+      return c.json({ error: '従業員が見つかりません' }, 404)
+    }
+
+    // 論理削除（activeを0に設定）
+    await c.env.DB.prepare(
+      'UPDATE employees SET active = 0, updated_at = ? WHERE id = ?'
+    ).bind(new Date().toISOString(), employeeId).run()
+
+    return c.json({ success: true, message: '従業員を削除しました' })
+
+  } catch (error) {
+    console.error('Error deleting employee:', error)
+    return c.json({ error: 'Failed to delete employee' }, 500)
   }
 })
 
@@ -1805,6 +2013,45 @@ app.get('/dashboard', (c) => {
                         </div>
                     </div>
 
+                    <!-- 従業員管理 -->
+                    <div class="bg-white rounded-lg shadow-md p-6">
+                        <h2 class="text-xl font-bold text-gray-800 mb-4">
+                            <i class="fas fa-users mr-2 text-blue-600"></i>
+                            従業員管理
+                        </h2>
+                        <div id="employeeManagementSection">
+                            <p class="text-gray-600 mb-4">
+                                従業員の追加、編集、削除ができます。
+                            </p>
+                            
+                            <div class="mb-4">
+                                <button id="addEmployeeBtn" class="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700 transition-colors">
+                                    <i class="fas fa-plus mr-2"></i>
+                                    新しい従業員を追加
+                                </button>
+                            </div>
+                            
+                            <!-- 従業員一覧 -->
+                            <div class="overflow-x-auto">
+                                <table class="min-w-full bg-white border border-gray-200 rounded-lg">
+                                    <thead class="bg-gray-50">
+                                        <tr>
+                                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">社員番号</th>
+                                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">氏名</th>
+                                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">部署</th>
+                                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">役職</th>
+                                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ステータス</th>
+                                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">操作</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="employeeTableBody" class="bg-white divide-y divide-gray-200">
+                                        <!-- 従業員データはJavaScriptで動的に生成 -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- TKC給与エクスポート -->
                     <div class="bg-white rounded-lg shadow-md p-6">
                         <h2 class="text-xl font-bold text-gray-800 mb-4">
@@ -1975,7 +2222,7 @@ app.get('/dashboard', (c) => {
             </div>
         </div>
         
-        <script src="/static/admin.js"></script>
+        <script src="/static/admin.js?v=${Date.now()}"></script>
     </body>
     </html>
   `)
