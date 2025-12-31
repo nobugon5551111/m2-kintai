@@ -1782,7 +1782,7 @@ class AdminApp {
                         <button type="button" id="cancelEmployeeBtn" class="px-4 py-2 bg-gray-300 text-gray-700 rounded-md hover:bg-gray-400">
                             キャンセル
                         </button>
-                        <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">
+                        <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700" id="submitEmployeeBtn">
                             ${isEdit ? '更新' : '追加'}
                         </button>
                     </div>
@@ -1794,14 +1794,31 @@ class AdminApp {
         
         // キャンセルボタン
         document.getElementById('cancelEmployeeBtn').addEventListener('click', () => {
+            console.log('Cancel button clicked');
             document.body.removeChild(modal);
         });
+        
+        // 送信ボタンのクリックイベント（デバッグ用）
+        const submitBtn = document.getElementById('submitEmployeeBtn');
+        if (submitBtn) {
+            submitBtn.addEventListener('click', (e) => {
+                console.log('=== Submit button CLICKED ===');
+                console.log('Button type:', submitBtn.type);
+                console.log('Form:', submitBtn.form);
+            });
+        }
         
         // フォーム送信
         const form = document.getElementById('employeeForm');
         console.log('=== Form submit event listener being added ===');
         console.log('Form element:', form);
         
+        if (!form) {
+            console.error('ERROR: employeeForm not found!');
+            return;
+        }
+        
+        console.log('Form is valid, adding submit listener');
         form.addEventListener('submit', async (e) => {
             console.log('=== FORM SUBMIT EVENT FIRED ===');
             console.log('Event:', e);
