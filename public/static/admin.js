@@ -1812,7 +1812,9 @@ class AdminApp {
                 
             } catch (error) {
                 console.error('Error saving employee:', error);
-                this.showMessage(error.message, 'error');
+                console.error('Error details:', error.stack);
+                this.showMessage(error.message || '保存に失敗しました', 'error');
+                // モーダルは閉じない（エラー時はフォームを残す）
             }
         });
         
