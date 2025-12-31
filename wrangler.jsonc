@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "webapp",
+  "name": "attendance-management-system",
   "compatibility_date": "2025-08-20",
   "pages_build_output_dir": "./dist",
   "compatibility_flags": [
@@ -9,8 +9,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "webapp-production",
-      "database_id": "your-database-id-will-be-here"
+      "database_name": "attendance-management-prod-v2",
+      "database_id": "e718d0ab-b4a3-4341-8eae-16f276650efc"
     }
   ]
 }
