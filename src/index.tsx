@@ -280,7 +280,7 @@ app.post('/api/employees', async (c) => {
     
     const token = authHeader.split(' ')[1]
     const session = await c.env.DB.prepare(
-      'SELECT * FROM sessions WHERE session_token = ?'
+      'SELECT * FROM user_sessions WHERE session_token = ?'
     ).bind(token).first()
     
     if (!session || session.role !== 'admin') {
@@ -326,11 +326,22 @@ app.post('/api/employees', async (c) => {
     // 新しい社員番号を生成（指定されていない場合）
     let newEmployeeNumber = employee_number
     if (!newEmployeeNumber) {
-      const maxEmployee = await c.env.DB.prepare(
-        'SELECT MAX(CAST(employee_number as INTEGER)) as max_num FROM employees WHERE employee_number REGEXP "^[0-9]+$"'
-      ).first()
+      // 既存の従業員番号から最大値を取得
+      // employee_numberが数値のみの場合にのみ考慮
+      const { results } = await c.env.DB.prepare(
+        'SELECT employee_number FROM employees WHERE employee_number IS NOT NULL ORDER BY CAST(employee_number AS INTEGER) DESC LIMIT 1'
+      ).all()
       
-      const nextNumber = (maxEmployee?.max_num || 0) + 1
+      let maxNum = 0
+      if (results && results.length > 0) {
+        const empNum = results[0].employee_number
+        // 数値のみかチェック
+        if (empNum && /^\d+$/.test(empNum)) {
+          maxNum = parseInt(empNum, 10)
+        }
+      }
+      
+      const nextNumber = maxNum + 1
       newEmployeeNumber = nextNumber.toString().padStart(4, '0')
     }
 
@@ -378,7 +389,7 @@ app.put('/api/employees/:id', async (c) => {
     
     const token = authHeader.split(' ')[1]
     const session = await c.env.DB.prepare(
-      'SELECT * FROM sessions WHERE session_token = ?'
+      'SELECT * FROM user_sessions WHERE session_token = ?'
     ).bind(token).first()
     
     if (!session || session.role !== 'admin') {
@@ -438,7 +449,7 @@ app.delete('/api/employees/:id', async (c) => {
     
     const token = authHeader.split(' ')[1]
     const session = await c.env.DB.prepare(
-      'SELECT * FROM sessions WHERE session_token = ?'
+      'SELECT * FROM user_sessions WHERE session_token = ?'
     ).bind(token).first()
     
     if (!session || session.role !== 'admin') {
