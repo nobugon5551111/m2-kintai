@@ -1498,6 +1498,13 @@ app.get('/', (c) => {
                 </form>
                 
                 <div id="errorMessage" class="mt-4 hidden p-3 bg-red-100 border border-red-400 text-red-700 rounded"></div>
+                
+                <div class="mt-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                    <p class="text-sm text-blue-800 text-center">
+                        <i class="fas fa-info-circle mr-2"></i>
+                        従業員の方は、お名前とパスワード <strong>123456</strong> でログインしてください
+                    </p>
+                </div>
             </div>
         </div>
         
