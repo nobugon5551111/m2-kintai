@@ -147,7 +147,7 @@ function calculateOvertimeMinutes(clockIn: string, clockOut: string, breakMinute
     // ISO形式の場合
     const clockInTime = new Date(clockIn)
     const clockOutTime = new Date(clockOut)
-    const workMinutes = Math.floor((clockOutTime.getTime() - clockInTime.getTime()) / (1000 * 60)) - breakMinutes
+    const workMinutes = Math.ceil((clockOutTime.getTime() - clockInTime.getTime()) / (1000 * 60)) - breakMinutes
     
     // 8時間（480分）を超えた分を残業とする
     const overtimeMinutes = Math.max(0, workMinutes - 480)
@@ -1057,7 +1057,7 @@ app.post('/api/attendance/break-end', async (c) => {
     // 休憩時間を計算（分単位）
     const breakStartTime = new Date(existing.break_start_time)
     const breakEndTime = new Date(now)
-    const breakMinutes = Math.floor((breakEndTime.getTime() - breakStartTime.getTime()) / (1000 * 60))
+    const breakMinutes = Math.ceil((breakEndTime.getTime() - breakStartTime.getTime()) / (1000 * 60))
     
     // 休憩終了記録を更新
     await c.env.DB.prepare(

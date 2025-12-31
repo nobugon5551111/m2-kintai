@@ -670,7 +670,7 @@ class AdminApp {
         if (clockIn && clockOut) {
             const startTime = new Date(clockIn);
             const endTime = new Date(clockOut);
-            workMinutes = Math.floor((endTime - startTime) / (1000 * 60)) - breakMinutes;
+            workMinutes = Math.ceil((endTime - startTime) / (1000 * 60)) - breakMinutes;
         }
         
         const updateData = {
@@ -1411,8 +1411,8 @@ class AdminApp {
     displayReport(report) {
         // 統計サマリーの表示
         document.getElementById('totalWorkDays').textContent = report.summary.total_work_days;
-        document.getElementById('totalWorkHours').textContent = Math.floor(report.summary.total_work_minutes / 60) + 'h';
-        document.getElementById('totalOvertimeHours').textContent = Math.floor(report.summary.total_overtime_minutes / 60) + 'h';
+        document.getElementById('totalWorkHours').textContent = Math.floor(report.summary.total_work_minutes / 60) + 'h ' + (report.summary.total_work_minutes % 60) + 'm';
+        document.getElementById('totalOvertimeHours').textContent = Math.floor(report.summary.total_overtime_minutes / 60) + 'h ' + (report.summary.total_overtime_minutes % 60) + 'm';
         document.getElementById('totalPaidLeaves').textContent = report.summary.paid_leaves_taken;
         
         document.getElementById('reportSummary').style.display = 'grid';
