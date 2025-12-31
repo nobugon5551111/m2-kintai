@@ -1653,10 +1653,15 @@ class AdminApp {
     // === 従業員管理機能 ===
     
     displayEmployees(employees) {
+        console.log('displayEmployees called with', employees.length, 'employees');
         const tbody = document.getElementById('employeeTableBody');
-        if (!tbody) return;
+        if (!tbody) {
+            console.error('employeeTableBody not found');
+            return;
+        }
         
         tbody.innerHTML = '';
+        console.log('Table cleared, adding', employees.length, 'rows');
         
         employees.forEach(employee => {
             const row = document.createElement('tr');
@@ -1800,8 +1805,10 @@ class AdminApp {
                 }
                 
                 document.body.removeChild(modal);
+                console.log(`従業員を${isEdit ? '更新' : '追加'}しました - loadEmployees()を実行`);
                 this.showMessage(`従業員を${isEdit ? '更新' : '追加'}しました`, 'success');
-                this.loadEmployees();
+                await this.loadEmployees();
+                console.log('loadEmployees() completed');
                 
             } catch (error) {
                 console.error('Error saving employee:', error);
