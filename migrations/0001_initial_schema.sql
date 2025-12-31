@@ -3,7 +3,7 @@
 -- 社員テーブル
 CREATE TABLE IF NOT EXISTS employees (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
   driver_capable BOOLEAN DEFAULT FALSE,  -- ドライバー可否
   sc_capable BOOLEAN DEFAULT FALSE,      -- SC（サブコントラクター）可否
   active BOOLEAN DEFAULT TRUE,           -- アクティブ状態
