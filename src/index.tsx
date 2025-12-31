@@ -299,8 +299,8 @@ app.post('/api/employees', async (c) => {
     } = await c.req.json()
 
     // 必須項目チェック
-    if (!name || !email) {
-      return c.json({ error: '名前とメールアドレスは必須です' }, 400)
+    if (!name) {
+      return c.json({ error: '名前は必須です' }, 400)
     }
 
     // 社員番号の重複チェック
@@ -314,13 +314,15 @@ app.post('/api/employees', async (c) => {
       }
     }
 
-    // メールアドレスの重複チェック
-    const emailExists = await c.env.DB.prepare(
-      'SELECT id FROM employees WHERE email = ?'
-    ).bind(email).first()
-    
-    if (emailExists) {
-      return c.json({ error: 'メールアドレスが既に使用されています' }, 400)
+    // メールアドレスの重複チェック（メールアドレスが入力されている場合のみ）
+    if (email) {
+      const emailExists = await c.env.DB.prepare(
+        'SELECT id FROM employees WHERE email = ? AND email IS NOT NULL'
+      ).bind(email).first()
+      
+      if (emailExists) {
+        return c.json({ error: 'メールアドレスが既に使用されています' }, 400)
+      }
     }
 
     // 新しい社員番号を生成（指定されていない場合）
@@ -352,7 +354,7 @@ app.post('/api/employees', async (c) => {
         employee_type, hourly_wage, monthly_salary, active, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
     ).bind(
-      newEmployeeNumber, name, email, department || null, position || null,
+      newEmployeeNumber, name, email || null, department || null, position || null,
       employee_type, hourly_wage || null, monthly_salary || null,
       new Date().toISOString(), new Date().toISOString()
     ).run()
@@ -425,8 +427,8 @@ app.put('/api/employees/:id', async (c) => {
         employee_type = ?, hourly_wage = ?, monthly_salary = ?, active = ?, updated_at = ?
        WHERE id = ?`
     ).bind(
-      employee_number, name, email, department, position,
-      employee_type, hourly_wage, monthly_salary, active ? 1 : 0,
+      employee_number, name, email || null, department || null, position || null,
+      employee_type, hourly_wage || null, monthly_salary || null, active ? 1 : 0,
       new Date().toISOString(), employeeId
     ).run()
 

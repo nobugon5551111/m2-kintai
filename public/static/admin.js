@@ -1730,9 +1730,9 @@ class AdminApp {
                                value="${employee?.name || ''}" required>
                     </div>
                     <div class="mb-4">
-                        <label class="block text-sm font-medium text-gray-700 mb-2">メールアドレス *</label>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">メールアドレス</label>
                         <input type="email" id="employeeEmail" class="w-full p-2 border border-gray-300 rounded-md" 
-                               value="${employee?.email || ''}" required>
+                               value="${employee?.email || ''}" placeholder="例: example@company.com">
                     </div>
                     <div class="mb-4">
                         <label class="block text-sm font-medium text-gray-700 mb-2">部署</label>
