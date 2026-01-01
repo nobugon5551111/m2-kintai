@@ -27,7 +27,7 @@ function getJSTNow(): string {
  * @returns YYYY-MM-DD 形式の文字列（JST）
  */
 function getJSTDate(): string {
-  return getJSTDate()
+  return getJSTNow().split('T')[0]
 }
 
 /**
