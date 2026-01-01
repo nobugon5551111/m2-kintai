@@ -7,6 +7,65 @@ type Bindings = {
   DB: D1Database;
 }
 
+// ========================================
+// 日本時間（JST）ユーティリティ関数
+// ========================================
+
+/**
+ * 現在の日本時間を取得（ISO形式）
+ * @returns YYYY-MM-DDTHH:mm:ss.sssZ 形式の文字列（JST）
+ */
+function getJSTNow(): string {
+  const now = new Date()
+  const jstOffset = 9 * 60 * 60 * 1000 // JST is UTC+9
+  const jstTime = new Date(now.getTime() + jstOffset)
+  return jstTime.toISOString()
+}
+
+/**
+ * 現在の日本時間の日付を取得（YYYY-MM-DD形式）
+ * @returns YYYY-MM-DD 形式の文字列（JST）
+ */
+function getJSTDate(): string {
+  return getJSTDate()
+}
+
+/**
+ * 日本時間の月を取得（YYYY-MM形式）
+ * @returns YYYY-MM 形式の文字列（JST）
+ */
+function getJSTMonth(): string {
+  return getJSTMonth()
+}
+
+/**
+ * 日本時間の年を取得
+ * @returns YYYY 形式の文字列（JST）
+ */
+function getJSTYear(): string {
+  return getJSTNow().slice(0, 4)
+}
+
+/**
+ * 指定時間後の日本時間を取得
+ * @param milliseconds ミリ秒
+ * @returns ISO形式の文字列（JST）
+ */
+function getJSTFuture(milliseconds: number): string {
+  const now = new Date()
+  const jstOffset = 9 * 60 * 60 * 1000
+  const futureTime = new Date(now.getTime() + jstOffset + milliseconds)
+  return futureTime.toISOString()
+}
+
+/**
+ * SQLiteのdatetime('now')の代わりに使用する日本時間の文字列
+ * @returns datetime('now', '+9 hours') 形式の文字列
+ */
+function getJSTSqlNow(): string {
+  return "datetime('now', '+9 hours')"
+}
+
 // 簡易認証機能（開発用）
 async function verifyPassword(plaintext: string, hash: string): Promise<boolean> {
   const expectedHashes = {
@@ -33,7 +92,7 @@ async function validateSession(c: any, requiredRole?: 'admin' | 'employee') {
     `SELECT us.*, e.name, e.id as employee_id 
      FROM user_sessions us 
      JOIN employees e ON us.employee_id = e.id 
-     WHERE us.session_token = ? AND us.expires_at > datetime('now')`
+     WHERE us.session_token = ? AND us.expires_at > datetime('now', '+9 hours')`
   ).bind(sessionToken).first()
   
   if (!session) {
@@ -200,7 +259,7 @@ app.post('/api/auth/login', async (c) => {
     
     // セッショントークン生成
     const sessionToken = generateSessionToken()
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() // 24時間
+    const expiresAt = getJSTFuture(24 * 60 * 60 * 1000) // 24時間後の日本時間
     
     await c.env.DB.prepare(
       `INSERT INTO user_sessions (session_token, employee_id, role, expires_at)
@@ -356,7 +415,7 @@ app.post('/api/employees', async (c) => {
     ).bind(
       newEmployeeNumber, name, email || null, department || null, position || null,
       employee_type, hourly_wage || null, monthly_salary || null,
-      new Date().toISOString(), new Date().toISOString()
+      getJSTNow(), getJSTNow()
     ).run()
 
     return c.json({
@@ -429,7 +488,7 @@ app.put('/api/employees/:id', async (c) => {
     ).bind(
       employee_number, name, email || null, department || null, position || null,
       employee_type, hourly_wage || null, monthly_salary || null, active ? 1 : 0,
-      new Date().toISOString(), employeeId
+      getJSTNow(), employeeId
     ).run()
 
     return c.json({ success: true, message: '従業員情報を更新しました' })
@@ -472,7 +531,7 @@ app.delete('/api/employees/:id', async (c) => {
     // 論理削除（activeを0に設定）
     await c.env.DB.prepare(
       'UPDATE employees SET active = 0, updated_at = ? WHERE id = ?'
-    ).bind(new Date().toISOString(), employeeId).run()
+    ).bind(getJSTNow(), employeeId).run()
 
     return c.json({ success: true, message: '従業員を削除しました' })
 
@@ -487,7 +546,7 @@ app.post('/api/attendance/clock-in', async (c) => {
   try {
     const { employee_id, location, is_holiday_work, client_time } = await c.req.json()
     // クライアント時間を使用、フォールバックでサーバー時間
-    const now = client_time || new Date().toISOString()
+    const now = client_time || getJSTNow()
     const today = now.split('T')[0]
     
     // 既存の記録をチェック
@@ -543,7 +602,7 @@ app.post('/api/attendance/clock-out', async (c) => {
   try {
     const { employee_id, client_time } = await c.req.json()
     // クライアント時間を使用、フォールバックでサーバー時間
-    const now = client_time || new Date().toISOString()
+    const now = client_time || getJSTNow()
     const today = now.split('T')[0]
     
     // 既存の記録をチェック
@@ -586,8 +645,8 @@ app.post('/api/attendance/clock-out', async (c) => {
 app.post('/api/attendance/break-start', async (c) => {
   try {
     const { employee_id } = await c.req.json()
-    const today = new Date().toISOString().split('T')[0]
-    const now = new Date().toISOString()
+    const today = getJSTDate()
+    const now = getJSTNow()
     
     const existing = await c.env.DB.prepare(
       'SELECT * FROM attendance_records WHERE employee_id = ? AND date = ?'
@@ -612,8 +671,8 @@ app.post('/api/attendance/break-start', async (c) => {
 app.post('/api/attendance/break-end', async (c) => {
   try {
     const { employee_id } = await c.req.json()
-    const today = new Date().toISOString().split('T')[0]
-    const now = new Date().toISOString()
+    const today = getJSTDate()
+    const now = getJSTNow()
     
     const existing = await c.env.DB.prepare(
       'SELECT * FROM attendance_records WHERE employee_id = ? AND date = ?'
@@ -678,7 +737,7 @@ app.post('/api/paid-leaves/request', async (c) => {
 app.get('/api/paid-leaves/balance/:employee_id', async (c) => {
   try {
     const employee_id = c.req.param('employee_id')
-    const year = c.req.query('year') || new Date().getFullYear().toString()
+    const year = c.req.query('year') || getJSTYear()
     
     // 年間で取得した有給日数を計算
     const { results } = await c.env.DB.prepare(
@@ -699,7 +758,7 @@ app.get('/api/paid-leaves/balance/:employee_id', async (c) => {
 // 有給履歴取得
 app.get('/api/paid-leaves', async (c) => {
   try {
-    const year = c.req.query('year') || new Date().getFullYear().toString()
+    const year = c.req.query('year') || getJSTYear()
     
     const { results } = await c.env.DB.prepare(
       `SELECT pl.*, e.name as employee_name,
@@ -721,7 +780,7 @@ app.get('/api/paid-leaves', async (c) => {
 app.post('/api/paid-leaves/approve', async (c) => {
   try {
     const { leave_id, approved, approved_by } = await c.req.json()
-    const now = new Date().toISOString()
+    const now = getJSTNow()
     
     await c.env.DB.prepare(
       'UPDATE paid_leaves SET approved = ?, approved_at = ?, approved_by = ? WHERE id = ?'
@@ -737,7 +796,7 @@ app.post('/api/paid-leaves/approve', async (c) => {
 // 勤怠記録取得（月別）
 app.get('/api/attendance', async (c) => {
   try {
-    const month = c.req.query('month') || new Date().toISOString().slice(0, 7)
+    const month = c.req.query('month') || getJSTMonth()
     const employee_id = c.req.query('employee_id')
     
     let query = `
@@ -800,7 +859,7 @@ app.post('/api/attendance', async (c) => {
     const workMinutes = calculateWorkMinutes(start_time, end_time, break_minutes || 0)
     const overtimeMinutes = calculateOvertimeMinutes(start_time, end_time, break_minutes || 0)
     
-    const now = new Date().toISOString()
+    const now = getJSTNow()
     
     await c.env.DB.prepare(
       `INSERT OR REPLACE INTO attendance_records 
@@ -829,7 +888,7 @@ app.post('/api/attendance', async (c) => {
 app.get('/api/paid-leaves/:employee_id', async (c) => {
   try {
     const employee_id = c.req.param('employee_id')
-    const year = c.req.query('year') || new Date().getFullYear().toString()
+    const year = c.req.query('year') || getJSTYear()
     
     const { results } = await c.env.DB.prepare(
       `SELECT pl.*, e.name as employee_name 
@@ -867,7 +926,7 @@ app.post('/api/shifts', async (c) => {
       `INSERT OR REPLACE INTO shifts 
        (employee_id, date, shift_type, client_name, is_driver, is_sc, notes, updated_at) 
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(employee_id, date, shift_type, client_name, is_driver, is_sc, notes, new Date().toISOString()).run()
+    ).bind(employee_id, date, shift_type, client_name, is_driver, is_sc, notes, getJSTNow()).run()
     
     return c.json({ message: 'シフトを保存しました' })
   } catch (error) {
@@ -879,7 +938,7 @@ app.post('/api/shifts', async (c) => {
 // シフト一覧取得
 app.get('/api/shifts', async (c) => {
   try {
-    const month = c.req.query('month') || new Date().toISOString().slice(0, 7)
+    const month = c.req.query('month') || getJSTMonth()
     
     const { results } = await c.env.DB.prepare(
       `SELECT s.*, e.name as employee_name, e.driver_capable, e.sc_capable
@@ -905,7 +964,7 @@ app.post('/api/client-schedules', async (c) => {
       `INSERT OR REPLACE INTO client_schedules 
        (date, client_name, required_vehicles, sc_required, notes, updated_at) 
        VALUES (?, ?, ?, ?, ?, ?)`
-    ).bind(date, client_name, required_vehicles, sc_required, notes, new Date().toISOString()).run()
+    ).bind(date, client_name, required_vehicles, sc_required, notes, getJSTNow()).run()
     
     return c.json({ message: 'クライアント台数情報を保存しました' })
   } catch (error) {
@@ -917,7 +976,7 @@ app.post('/api/client-schedules', async (c) => {
 // クライアント台数一覧取得
 app.get('/api/client-schedules', async (c) => {
   try {
-    const month = c.req.query('month') || new Date().toISOString().slice(0, 7)
+    const month = c.req.query('month') || getJSTMonth()
     
     const { results } = await c.env.DB.prepare(
       'SELECT * FROM client_schedules WHERE strftime("%Y-%m", date) = ? ORDER BY date, client_name'
@@ -934,7 +993,7 @@ app.get('/api/client-schedules', async (c) => {
 app.get('/api/reports/monthly/:employee_id', async (c) => {
   try {
     const employee_id = c.req.param('employee_id')
-    const month = c.req.query('month') || new Date().toISOString().slice(0, 7)
+    const month = c.req.query('month') || getJSTMonth()
     
     // 勤怠データ取得
     const { results: attendance } = await c.env.DB.prepare(
@@ -996,7 +1055,7 @@ app.post('/api/attendance/break-start', async (c) => {
   try {
     const { employee_id, location, client_time } = await c.req.json()
     // クライアント時間を使用、フォールバックでサーバー時間
-    const now = client_time || new Date().toISOString()
+    const now = client_time || getJSTNow()
     const today = now.split('T')[0]
     
     // 既存の今日の記録をチェック
@@ -1038,7 +1097,7 @@ app.post('/api/attendance/break-end', async (c) => {
   try {
     const { employee_id, location, client_time } = await c.req.json()
     // クライアント時間を使用、フォールバックでサーバー時間
-    const now = client_time || new Date().toISOString()
+    const now = client_time || getJSTNow()
     const today = now.split('T')[0]
     
     // 既存の今日の記録をチェック
@@ -1112,7 +1171,7 @@ app.put('/api/admin/attendance/:id', async (c) => {
     ).run()
     
     // 勤怠記録を更新
-    const now = new Date().toISOString()
+    const now = getJSTNow()
     await c.env.DB.prepare(
       `UPDATE attendance_records 
        SET clock_in_time = ?, clock_out_time = ?, break_start_time = ?, break_end_time = ?, 
@@ -1204,7 +1263,7 @@ app.get('/api/admin/attendance/:id/modifications', async (c) => {
 app.get('/api/admin/backup/:type', async (c) => {
   try {
     const backupType = c.req.param('type') // all, employees, attendance
-    const timestamp = new Date().toISOString()
+    const timestamp = getJSTNow()
     
     let backup: any = {
       timestamp,
@@ -1330,8 +1389,8 @@ app.post('/api/admin/reset/:type', async (c) => {
 // 管理者機能 - システム情報取得
 app.get('/api/admin/stats', async (c) => {
   try {
-    const currentMonth = new Date().toISOString().slice(0, 7)
-    const currentYear = new Date().getFullYear().toString()
+    const currentMonth = getJSTMonth()
+    const currentYear = getJSTYear()
     
     const [employeeCount, attendanceCount, paidLeaveCount, shiftCount] = await Promise.all([
       c.env.DB.prepare('SELECT COUNT(*) as count FROM employees WHERE active = 1').first(),
@@ -1356,7 +1415,7 @@ app.get('/api/admin/stats', async (c) => {
 app.get('/api/business-constraints/:employee_id', async (c) => {
   try {
     const employee_id = c.req.param('employee_id')
-    const today = new Date().toISOString().split('T')[0]
+    const today = getJSTDate()
     
     // 連続勤務日数チェック
     const consecutiveDays = await checkConsecutiveWorkDays(c.env.DB, employee_id, today)
@@ -1411,7 +1470,7 @@ app.get('/api/business-constraints/:employee_id', async (c) => {
 app.get('/api/attendance/:employee_id', async (c) => {
   try {
     const employee_id = c.req.param('employee_id')
-    const month = c.req.query('month') || new Date().toISOString().slice(0, 7)
+    const month = c.req.query('month') || getJSTMonth()
     
     const { results } = await c.env.DB.prepare(
       `SELECT ar.*, e.name as employee_name 
@@ -1431,7 +1490,7 @@ app.get('/api/attendance/:employee_id', async (c) => {
 // 全社員の今日の勤怠状況
 app.get('/api/attendance/today/all', async (c) => {
   try {
-    const today = new Date().toISOString().split('T')[0]
+    const today = getJSTDate()
     
     const { results } = await c.env.DB.prepare(
       `SELECT e.id, e.name, ar.clock_in_time, ar.clock_out_time, 
@@ -2246,7 +2305,7 @@ app.get('/dashboard', (c) => {
 app.get('/api/export/tkc/:employee_type', async (c) => {
   try {
     const employee_type = c.req.param('employee_type') // 'employee' または 'temp'
-    const month = c.req.query('month') || new Date().toISOString().slice(0, 7)
+    const month = c.req.query('month') || getJSTMonth()
     
     // 指定された給与体系の従業員を取得
     const { results: employees } = await c.env.DB.prepare(
@@ -2427,7 +2486,7 @@ function calculateMonthlySummary(attendanceRecords) {
 app.get('/api/export/tkc/:employee_type/csv', async (c) => {
   try {
     const employee_type = c.req.param('employee_type')
-    const month = c.req.query('month') || new Date().toISOString().slice(0, 7)
+    const month = c.req.query('month') || getJSTMonth()
     
     // JSONエンドポイントのロジックを直接実行（fetch呼び出し回避）
     const { env } = c
