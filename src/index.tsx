@@ -35,7 +35,7 @@ function getJSTDate(): string {
  * @returns YYYY-MM 形式の文字列（JST）
  */
 function getJSTMonth(): string {
-  return getJSTMonth()
+  return getJSTNow().slice(0, 7)
 }
 
 /**
