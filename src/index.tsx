@@ -1364,6 +1364,8 @@ app.post('/api/admin/reset/:type', async (c) => {
     
     switch (resetType) {
       case 'attendance':
+        // attendance_modificationsを先に削除（FOREIGN KEY制約）
+        await c.env.DB.prepare('DELETE FROM attendance_modifications').run()
         const attendanceResult = await c.env.DB.prepare('DELETE FROM attendance_records').run()
         deleted = attendanceResult.meta?.changes || 0
         break
