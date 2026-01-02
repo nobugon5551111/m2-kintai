@@ -12,14 +12,17 @@ type Bindings = {
 // ========================================
 
 /**
- * 現在の日本時間を取得（ISO形式）
- * @returns YYYY-MM-DDTHH:mm:ss.sssZ 形式の文字列（JST）
+ * 現在の日本時間を取得（ISO形式、タイムゾーンなし）
+ * ブラウザで正しくJSTとして表示されるように、タイムゾーンマーカー(Z)を削除
+ * @returns YYYY-MM-DDTHH:mm:ss.sss形式の文字列（日本時間の時刻、タイムゾーンなし）
  */
 function getJSTNow(): string {
   const now = new Date()
   const jstOffset = 9 * 60 * 60 * 1000 // JST is UTC+9
   const jstTime = new Date(now.getTime() + jstOffset)
-  return jstTime.toISOString()
+  // ISO文字列から末尾の'Z'を削除して、日本時間の時刻として扱う
+  // これにより、ブラウザはこの時刻をローカル時刻として解釈する
+  return jstTime.toISOString().replace('Z', '')
 }
 
 /**
@@ -49,13 +52,14 @@ function getJSTYear(): string {
 /**
  * 指定時間後の日本時間を取得
  * @param milliseconds ミリ秒
- * @returns ISO形式の文字列（JST）
+ * @returns ISO形式の文字列（JST、タイムゾーンなし）
  */
 function getJSTFuture(milliseconds: number): string {
   const now = new Date()
   const jstOffset = 9 * 60 * 60 * 1000
   const futureTime = new Date(now.getTime() + jstOffset + milliseconds)
-  return futureTime.toISOString()
+  // Zを削除してタイムゾーン情報を削除
+  return futureTime.toISOString().replace('Z', '')
 }
 
 /**

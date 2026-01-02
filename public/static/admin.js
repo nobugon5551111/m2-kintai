@@ -471,8 +471,15 @@ class AdminApp {
         `;
         
         attendance.forEach(emp => {
-            const clockIn = emp.clock_in_time ? new Date(emp.clock_in_time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '-';
-            const clockOut = emp.clock_out_time ? new Date(emp.clock_out_time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '-';
+            // タイムゾーンなしの日時文字列から時刻部分を抽出
+            const clockIn = emp.clock_in_time ? (() => {
+                const parts = emp.clock_in_time.split('T')[1]?.split(':');
+                return parts ? `${parts[0]}:${parts[1]}` : '-';
+            })() : '-';
+            const clockOut = emp.clock_out_time ? (() => {
+                const parts = emp.clock_out_time.split('T')[1]?.split(':');
+                return parts ? `${parts[0]}:${parts[1]}` : '-';
+            })() : '-';
             
             let breakStatus = '-';
             if (emp.break_start_time && emp.break_end_time) {
@@ -580,9 +587,16 @@ class AdminApp {
                 const overtimeHours = Math.floor(record.overtime_minutes / 60) + ':' + String(record.overtime_minutes % 60).padStart(2, '0');
                 const breakHours = Math.floor(record.break_minutes / 60) + ':' + String(record.break_minutes % 60).padStart(2, '0');
                 
-                // ISO形式の日時を日本時間の時刻に変換
-                const startTime = record.start_time ? new Date(record.start_time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '-';
-                const endTime = record.end_time ? new Date(record.end_time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '-';
+                // ISO形式の日時（タイムゾーンなし）を日本時間の時刻として表示
+                // タイムゾーンなしの文字列は、ブラウザがローカルタイムゾーンとして解釈する
+                const startTime = record.start_time ? (() => {
+                    const parts = record.start_time.split('T')[1]?.split(':');
+                    return parts ? `${parts[0]}:${parts[1]}` : '-';
+                })() : '-';
+                const endTime = record.end_time ? (() => {
+                    const parts = record.end_time.split('T')[1]?.split(':');
+                    return parts ? `${parts[0]}:${parts[1]}` : '-';
+                })() : '-';
                 
                 html += `
                     <tr>
