@@ -1388,7 +1388,8 @@ app.post('/api/admin/reset/:type', async (c) => {
     })
   } catch (error) {
     console.error('Reset error:', error)
-    return c.json({ error: 'Failed to reset data' }, 500)
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error'
+    return c.json({ error: 'Failed to reset data', details: errorMessage }, 500)
   }
 })
 
