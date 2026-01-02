@@ -471,12 +471,22 @@ class AdminApp {
         `;
         
         attendance.forEach(emp => {
-            // タイムゾーンなしの日時文字列から時刻部分を抽出
+            // 日時文字列から時刻部分を抽出（両形式に対応）
+            // - タイムゾーンなし: 2026-01-02T20:32:51.317 → 20:32
+            // - UTCタイムゾーン: 2026-01-02T11:31:52.342Z → JST変換 → 20:31
             const clockIn = emp.clock_in_time ? (() => {
+                if (emp.clock_in_time.endsWith('Z')) {
+                    // UTC形式の場合、Date objectに変換してJST表示
+                    return new Date(emp.clock_in_time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' });
+                }
+                // タイムゾーンなしの場合、直接抽出
                 const parts = emp.clock_in_time.split('T')[1]?.split(':');
                 return parts ? `${parts[0]}:${parts[1]}` : '-';
             })() : '-';
             const clockOut = emp.clock_out_time ? (() => {
+                if (emp.clock_out_time.endsWith('Z')) {
+                    return new Date(emp.clock_out_time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' });
+                }
                 const parts = emp.clock_out_time.split('T')[1]?.split(':');
                 return parts ? `${parts[0]}:${parts[1]}` : '-';
             })() : '-';
@@ -587,13 +597,20 @@ class AdminApp {
                 const overtimeHours = Math.floor(record.overtime_minutes / 60) + ':' + String(record.overtime_minutes % 60).padStart(2, '0');
                 const breakHours = Math.floor(record.break_minutes / 60) + ':' + String(record.break_minutes % 60).padStart(2, '0');
                 
-                // ISO形式の日時（タイムゾーンなし）を日本時間の時刻として表示
-                // タイムゾーンなしの文字列は、ブラウザがローカルタイムゾーンとして解釈する
+                // ISO形式の日時を時刻として表示（両形式に対応）
                 const startTime = record.start_time ? (() => {
+                    if (record.start_time.endsWith('Z')) {
+                        // UTC形式の場合、JST変換
+                        return new Date(record.start_time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' });
+                    }
+                    // タイムゾーンなしの場合、直接抽出
                     const parts = record.start_time.split('T')[1]?.split(':');
                     return parts ? `${parts[0]}:${parts[1]}` : '-';
                 })() : '-';
                 const endTime = record.end_time ? (() => {
+                    if (record.end_time.endsWith('Z')) {
+                        return new Date(record.end_time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' });
+                    }
                     const parts = record.end_time.split('T')[1]?.split(':');
                     return parts ? `${parts[0]}:${parts[1]}` : '-';
                 })() : '-';
