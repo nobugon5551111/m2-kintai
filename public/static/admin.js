@@ -788,8 +788,8 @@ class AdminApp {
             const response = await axios.post('/api/attendance/clock-in', {
                 employee_id: this.selectedEmployeeId,
                 location,
-                is_holiday_work: isHolidayWork,
-                client_time: new Date().toISOString() // クライアント時間を送信
+                is_holiday_work: isHolidayWork
+                // client_time削除: サーバー側のgetJSTNow()を使用
             }, {
                 headers: { Authorization: `Bearer ${this.sessionToken}` }
             });
@@ -811,8 +811,8 @@ class AdminApp {
         
         try {
             const response = await axios.post('/api/attendance/clock-out', {
-                employee_id: this.selectedEmployeeId,
-                client_time: new Date().toISOString() // クライアント時間を送信
+                employee_id: this.selectedEmployeeId
+                // client_time削除: サーバー側のgetJSTNow()を使用
             }, {
                 headers: { Authorization: `Bearer ${this.sessionToken}` }
             });
@@ -833,8 +833,8 @@ class AdminApp {
         
         try {
             const response = await axios.post('/api/attendance/break-start', {
-                employee_id: this.selectedEmployeeId,
-                client_time: new Date().toISOString() // クライアント時間を送信
+                employee_id: this.selectedEmployeeId
+                // client_time削除: サーバー側のgetJSTNow()を使用
             }, {
                 headers: { Authorization: `Bearer ${this.sessionToken}` }
             });
@@ -854,8 +854,8 @@ class AdminApp {
         
         try {
             const response = await axios.post('/api/attendance/break-end', {
-                employee_id: this.selectedEmployeeId,
-                client_time: new Date().toISOString() // クライアント時間を送信
+                employee_id: this.selectedEmployeeId
+                // client_time削除: サーバー側のgetJSTNow()を使用
             }, {
                 headers: { Authorization: `Bearer ${this.sessionToken}` }
             });

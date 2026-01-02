@@ -2313,7 +2313,7 @@ app.get('/dashboard', (c) => {
             </div>
         </div>
         
-        <script src="/static/admin.js?v=20260102-jst-fix"></script>
+        <script src="/static/admin.js?v=20260103-client-time-fix"></script>
     </body>
     </html>
   `)
