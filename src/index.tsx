@@ -1353,23 +1353,29 @@ app.post('/api/admin/import', async (c) => {
 // 管理者機能 - データリセット
 app.post('/api/admin/reset/:type', async (c) => {
   try {
+    // 管理者認証チェック
+    const session = await validateSession(c, 'admin')
+    if (!session) {
+      return c.json({ error: 'Unauthorized' }, 401)
+    }
+    
     const resetType = c.req.param('type')
     let deleted = 0
     
     switch (resetType) {
       case 'attendance':
         const attendanceResult = await c.env.DB.prepare('DELETE FROM attendance_records').run()
-        deleted = attendanceResult.changes || 0
+        deleted = attendanceResult.meta?.changes || 0
         break
         
       case 'paid-leaves':
         const paidLeavesResult = await c.env.DB.prepare('DELETE FROM paid_leaves').run()
-        deleted = paidLeavesResult.changes || 0
+        deleted = paidLeavesResult.meta?.changes || 0
         break
         
       case 'shifts':
         const shiftsResult = await c.env.DB.prepare('DELETE FROM shifts').run()
-        deleted = shiftsResult.changes || 0
+        deleted = shiftsResult.meta?.changes || 0
         break
         
       default:
