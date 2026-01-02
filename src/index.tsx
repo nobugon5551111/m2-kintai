@@ -818,15 +818,20 @@ app.get('/api/attendance', async (c) => {
     
     // レスポンス形式を統一
     const records = results.map(record => {
-      const startTime = record.clock_in_time ? record.clock_in_time.slice(11, 16) : null
-      const endTime = record.clock_out_time ? record.clock_out_time.slice(11, 16) : null
+      // ISO形式の日時をJavaScriptのDateオブジェクトに変換して時刻を抽出
+      // ブラウザ側でtoLocaleTimeStringを使用して日本時間で表示される
+      const startTime = record.clock_in_time ? record.clock_in_time : null
+      const endTime = record.clock_out_time ? record.clock_out_time : null
       
       // 勤務時間を再計算（データベースの値が正しくない場合）
       let workMinutes = record.work_minutes || 0
       let overtimeMinutes = record.overtime_minutes || 0
       
-      if (startTime && endTime) {
-        workMinutes = calculateWorkMinutes(startTime, endTime, record.break_minutes || 0)
+      if (record.clock_in_time && record.clock_out_time) {
+        const clockInTime = new Date(record.clock_in_time)
+        const clockOutTime = new Date(record.clock_out_time)
+        const totalMinutes = Math.floor((clockOutTime.getTime() - clockInTime.getTime()) / (1000 * 60))
+        workMinutes = Math.max(0, totalMinutes - (record.break_minutes || 0))
         overtimeMinutes = Math.max(0, workMinutes - 480) // 8時間を超えた分
       }
       

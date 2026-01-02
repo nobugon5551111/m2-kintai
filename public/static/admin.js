@@ -580,12 +580,16 @@ class AdminApp {
                 const overtimeHours = Math.floor(record.overtime_minutes / 60) + ':' + String(record.overtime_minutes % 60).padStart(2, '0');
                 const breakHours = Math.floor(record.break_minutes / 60) + ':' + String(record.break_minutes % 60).padStart(2, '0');
                 
+                // ISO形式の日時を日本時間の時刻に変換
+                const startTime = record.start_time ? new Date(record.start_time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '-';
+                const endTime = record.end_time ? new Date(record.end_time).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '-';
+                
                 html += `
                     <tr>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.date}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${record.employee_name}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.start_time || '-'}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.end_time || '-'}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${startTime}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${endTime}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${breakHours}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${workHours}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${overtimeHours}</td>
