@@ -2354,7 +2354,7 @@ app.get('/api/export/tkc/:employee_type', async (c) => {
       // 勤怠データを集計
       const summary = calculateMonthlySummary(attendance)
       
-      // TKCフォーマットに変換
+      // TKCフォーマットに変換（小数点形式: 分単位で正確に計算、切り上げ・切り捨てなし）
       const tkcRecord = {
         // 基本情報
         '社員番号(必須)': employee.employee_number || employee.id,
@@ -2363,11 +2363,11 @@ app.get('/api/export/tkc/:employee_type', async (c) => {
         // 出勤関連
         '平日出勤': summary.weekdayWorkDays,
         '休日出勤': summary.holidayWorkDays, 
-        '出勤時間': Math.floor(summary.totalWorkMinutes / 60),
+        '出勤時間': (summary.totalWorkMinutes / 60).toFixed(2),
         
         // 時間外・深夜労働
-        '時間外労働': Math.floor(summary.totalOvertimeMinutes / 60),
-        '深夜労働': Math.floor(summary.totalNightShiftMinutes / 60),
+        '時間外労働': (summary.totalOvertimeMinutes / 60).toFixed(2),
+        '深夜労働': (summary.totalNightShiftMinutes / 60).toFixed(2),
         
         // 休暇関連
         '有休日数': paidLeaveCount?.count || 0,
@@ -2376,11 +2376,11 @@ app.get('/api/export/tkc/:employee_type', async (c) => {
         '欠勤日数': summary.absentDays,
         
         // 労働時間詳細
-        '法定内': Math.floor(summary.regularWorkMinutes / 60),
-        '平日': Math.floor(summary.weekdayOvertimeMinutes / 60),
-        '平日深夜': Math.floor(summary.weekdayNightMinutes / 60),
-        '休日': Math.floor(summary.holidayOvertimeMinutes / 60),
-        '休日深夜': Math.floor(summary.holidayNightMinutes / 60),
+        '法定内': (summary.regularWorkMinutes / 60).toFixed(2),
+        '平日': (summary.weekdayOvertimeMinutes / 60).toFixed(2),
+        '平日深夜': (summary.weekdayNightMinutes / 60).toFixed(2),
+        '休日': (summary.holidayOvertimeMinutes / 60).toFixed(2),
+        '休日深夜': (summary.holidayNightMinutes / 60).toFixed(2),
         
         // 所定労働
         '要出勤日数': summary.requiredWorkDays,
@@ -2393,7 +2393,7 @@ app.get('/api/export/tkc/:employee_type', async (c) => {
       if (employee_type === 'employee') {
         tkcRecord['代休'] = summary.compensatoryHolidays || 0
       } else if (employee_type === 'temp') {
-        tkcRecord['週40h超'] = Math.floor(summary.over40HoursMinutes / 60) || 0
+        tkcRecord['週40h超'] = (summary.over40HoursMinutes / 60).toFixed(2) || '0.00'
       }
       
       // その他の項目は0またはnullで初期化
@@ -2538,11 +2538,11 @@ app.get('/api/export/tkc/:employee_type/csv', async (c) => {
         '社員氏名(ﾃﾝﾌﾟﾚｰﾄ項目)': employee.name,
         '平日出勤': summary.weekdayWorkDays,
         '休日出勤': summary.holidayWorkDays,
-        '出勤時間': Math.round(summary.totalWorkMinutes / 60),
-        '時間外労働': Math.round(summary.totalOvertimeMinutes / 60),
-        '深夜労働': Math.round(summary.totalNightShiftMinutes / 60),
+        '出勤時間': (summary.totalWorkMinutes / 60).toFixed(2),
+        '時間外労働': (summary.totalOvertimeMinutes / 60).toFixed(2),
+        '深夜労働': (summary.totalNightShiftMinutes / 60).toFixed(2),
         '有休日数': paidLeavesTaken,
-        ...(employee_type === 'employee' ? { '代休': 0 } : { '週40h超': 0 }),
+        ...(employee_type === 'employee' ? { '代休': 0 } : { '週40h超': (summary.over40HoursMinutes / 60).toFixed(2) }),
         '公休': summary.regularHolidays,
         'その他の休日': summary.otherHolidays,
         '生理休暇': 0,
@@ -2551,11 +2551,11 @@ app.get('/api/export/tkc/:employee_type/csv', async (c) => {
         '日額表用勤務日数': 0,
         '控除日数': 0,
         '控除時間': 0,
-        '法定内': Math.round(summary.regularWorkMinutes / 60),
-        '平日': Math.round(summary.weekdayRegularMinutes / 60) || 0,
-        '平日深夜': Math.round(summary.weekdayNightMinutes / 60) || 0,
-        '休日': Math.round(summary.holidayRegularMinutes / 60) || 0,
-        '休日深夜': Math.round(summary.holidayNightMinutes / 60) || 0,
+        '法定内': (summary.regularWorkMinutes / 60).toFixed(2),
+        '平日': ((summary.weekdayRegularMinutes || 0) / 60).toFixed(2),
+        '平日深夜': ((summary.weekdayNightMinutes || 0) / 60).toFixed(2),
+        '休日': ((summary.holidayRegularMinutes || 0) / 60).toFixed(2),
+        '休日深夜': ((summary.holidayNightMinutes || 0) / 60).toFixed(2),
         '時間外手当時間Ｆ': 0,
         '時間外手当時間Ｇ': 0,
         '回数手当回数Ⅰ': 0,
@@ -2570,7 +2570,7 @@ app.get('/api/export/tkc/:employee_type/csv', async (c) => {
         '有休日数残繰越分': 0,
         '有休日数残当年分': 5,
         '有休時間': 0,
-        '６０ｈ超': Math.round(summary.over40HoursMinutes / 60) || 0,
+        '６０ｈ超': ((summary.over40HoursMinutes || 0) / 60).toFixed(2),
         '有休１日の時間数': 8,
         '有休時間残繰越分': 0,
         '有休時間残当年分': 0,
