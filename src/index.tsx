@@ -702,6 +702,139 @@ app.post('/api/attendance/break-end', async (c) => {
   }
 })
 
+// ===== 従業員個人の勤怠確認API =====
+
+// 今日の勤怠取得
+app.get('/api/attendance/my-today', async (c) => {
+  try {
+    const session = await validateSession(c, 'employee')
+    if (!session) {
+      return c.json({ error: '認証が必要です' }, 401)
+    }
+
+    const employee_id = session.employee_id
+    const today = getJSTNow().split('T')[0]
+
+    // 今日の勤怠記録を取得
+    const record = await c.env.DB.prepare(
+      `SELECT * FROM attendance_records 
+       WHERE employee_id = ? AND date = ?`
+    ).bind(employee_id, today).first()
+
+    if (!record) {
+      return c.json({ 
+        date: today,
+        clock_in_time: null,
+        clock_out_time: null,
+        break_start_time: null,
+        break_end_time: null,
+        work_minutes: 0,
+        overtime_minutes: 0
+      })
+    }
+
+    // 勤務時間を計算
+    let work_minutes = 0
+    let overtime_minutes = 0
+
+    if (record.clock_in_time && record.clock_out_time) {
+      const break_minutes = record.break_minutes || 0
+      work_minutes = calculateWorkMinutes(record.clock_in_time, record.clock_out_time, break_minutes)
+      overtime_minutes = calculateOvertimeMinutes(record.clock_in_time, record.clock_out_time, break_minutes)
+    }
+
+    return c.json({
+      date: record.date,
+      clock_in_time: record.clock_in_time,
+      clock_out_time: record.clock_out_time,
+      break_start_time: record.break_start_time,
+      break_end_time: record.break_end_time,
+      break_minutes: record.break_minutes || 0,
+      work_minutes,
+      overtime_minutes,
+      is_holiday_work: record.is_holiday_work || false
+    })
+  } catch (error) {
+    console.error('My today error:', error)
+    return c.json({ error: '今日の勤怠取得に失敗しました' }, 500)
+  }
+})
+
+// 勤怠履歴取得（過去2ヶ月対応）
+app.get('/api/attendance/my-history', async (c) => {
+  try {
+    const session = await validateSession(c, 'employee')
+    if (!session) {
+      return c.json({ error: '認証が必要です' }, 401)
+    }
+
+    const employee_id = session.employee_id
+    const month = c.req.query('month') || getJSTMonth()
+
+    // 月の開始日と終了日を計算
+    const [year, monthNum] = month.split('-')
+    const startDate = `${year}-${monthNum}-01`
+    const endDate = `${year}-${monthNum}-31`
+
+    // 月の勤怠記録を取得
+    const { results } = await c.env.DB.prepare(
+      `SELECT * FROM attendance_records 
+       WHERE employee_id = ? AND date >= ? AND date <= ?
+       ORDER BY date DESC`
+    ).bind(employee_id, startDate, endDate).all()
+
+    // 各レコードに勤務時間と残業時間を計算して追加
+    const records_with_times = results.map(record => {
+      let work_minutes = 0
+      let overtime_minutes = 0
+
+      if (record.clock_in_time && record.clock_out_time) {
+        const break_minutes = record.break_minutes || 0
+        work_minutes = calculateWorkMinutes(record.clock_in_time, record.clock_out_time, break_minutes)
+        overtime_minutes = calculateOvertimeMinutes(record.clock_in_time, record.clock_out_time, break_minutes)
+      }
+
+      return {
+        ...record,
+        work_minutes,
+        overtime_minutes
+      }
+    })
+
+    // 月次サマリーを計算
+    const total_work_days = records_with_times.filter(r => r.clock_in_time && r.clock_out_time).length
+    const total_work_minutes = records_with_times.reduce((sum, r) => sum + r.work_minutes, 0)
+    const total_overtime_minutes = records_with_times.reduce((sum, r) => sum + r.overtime_minutes, 0)
+    const total_holiday_work = records_with_times.filter(r => r.is_holiday_work).length
+
+    // 有給取得日数を取得
+    const paidLeaveResult = await c.env.DB.prepare(
+      `SELECT COUNT(*) as count FROM paid_leaves 
+       WHERE employee_id = ? AND strftime('%Y-%m', leave_date) = ? AND approved = TRUE`
+    ).bind(employee_id, month).first()
+    
+    const total_paid_leaves = paidLeaveResult?.count || 0
+
+    return c.json({
+      month,
+      records: records_with_times,
+      summary: {
+        total_work_days,
+        total_work_minutes,
+        total_work_hours: (total_work_minutes / 60).toFixed(2),
+        total_overtime_minutes,
+        total_overtime_hours: (total_overtime_minutes / 60).toFixed(2),
+        total_holiday_work,
+        total_paid_leaves,
+        average_work_hours: total_work_days > 0 ? ((total_work_minutes / total_work_days) / 60).toFixed(2) : '0.00'
+      }
+    })
+  } catch (error) {
+    console.error('My history error:', error)
+    return c.json({ error: '勤怠履歴取得に失敗しました' }, 500)
+  }
+})
+
 // ===== 新機能APIエンドポイント =====
 
 // 有給申請
