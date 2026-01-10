@@ -30,6 +30,10 @@ class EmployeeApp {
             this.updateTime();
             setInterval(() => this.updateTime(), 1000);
             
+            // 勤怠履歴を表示
+            await this.loadTodayAttendance();
+            await this.loadMonthlyHistory();
+            
         } catch (error) {
             console.error('認証エラー:', error);
             localStorage.removeItem('session_token');
@@ -58,6 +62,23 @@ class EmployeeApp {
         
         // ログアウト
         document.getElementById('logoutBtn').addEventListener('click', () => this.logout());
+        
+        // 月選択
+        const monthSelector = document.getElementById('monthSelector');
+        if (monthSelector) {
+            monthSelector.addEventListener('change', () => this.loadMonthlyHistory());
+        }
+        
+        // サマリー折りたたみ
+        const summaryToggle = document.getElementById('summaryToggle');
+        if (summaryToggle) {
+            summaryToggle.addEventListener('click', () => {
+                const summaryContent = document.getElementById('summaryContent');
+                const toggleIcon = summaryToggle.querySelector('.toggle-icon');
+                summaryContent.classList.toggle('hidden');
+                toggleIcon.textContent = summaryContent.classList.contains('hidden') ? '▼' : '▲';
+            });
+        }
     }
     
     updateTime() {
@@ -92,6 +113,9 @@ class EmployeeApp {
             } else {
                 this.showMessage('出勤打刻が完了しました', 'success');
             }
+            
+            // 今日の勤怠を更新
+            await this.loadTodayAttendance();
         } catch (error) {
             const message = error.response?.data?.error || '出勤打刻に失敗しました';
             this.showMessage(message, 'error');
@@ -108,6 +132,9 @@ class EmployeeApp {
             });
             
             this.showMessage('退勤打刻が完了しました', 'success');
+            
+            // 今日の勤怠を更新
+            await this.loadTodayAttendance();
         } catch (error) {
             const message = error.response?.data?.error || '退勤打刻に失敗しました';
             this.showMessage(message, 'error');
@@ -124,6 +151,9 @@ class EmployeeApp {
             });
             
             this.showMessage('休憩開始打刻が完了しました', 'success');
+            
+            // 今日の勤怠を更新
+            await this.loadTodayAttendance();
         } catch (error) {
             const message = error.response?.data?.error || '休憩開始打刻に失敗しました';
             this.showMessage(message, 'error');
@@ -140,10 +170,284 @@ class EmployeeApp {
             });
             
             this.showMessage(`休憩終了打刻が完了しました (休憩時間: ${response.data.break_minutes}分)`, 'success');
+            
+            // 今日の勤怠を更新
+            await this.loadTodayAttendance();
         } catch (error) {
             const message = error.response?.data?.error || '休憩終了打刻に失敗しました';
             this.showMessage(message, 'error');
         }
+    }
+    
+    async logout() {
+        try {
+            await axios.post('/api/auth/logout', {}, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+        } catch (error) {
+            console.error('ログアウトエラー:', error);
+        } finally {
+            localStorage.removeItem('session_token');
+            localStorage.removeItem('user');
+            window.location.href = '/';
+        }
+    }
+    
+    // 今日の勤怠取得
+    async loadTodayAttendance() {
+        try {
+            const response = await axios.get('/api/attendance/my-today', {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const data = response.data;
+            this.displayTodayAttendance(data);
+        } catch (error) {
+            console.error('今日の勤怠取得エラー:', error);
+        }
+    }
+    
+    // 今日の勤怠表示
+    displayTodayAttendance(data) {
+        const container = document.getElementById('todayAttendance');
+        if (!container) return;
+        
+        const formatTime = (timeStr) => {
+            if (!timeStr) return '-';
+            return new Date(timeStr).toLocaleTimeString('ja-JP', { 
+                hour: '2-digit', 
+                minute: '2-digit' 
+            });
+        };
+        
+        const formatMinutes = (minutes) => {
+            if (!minutes) return '0時間0分';
+            const hours = Math.floor(minutes / 60);
+            const mins = minutes % 60;
+            return `${hours}時間${mins}分 (${(minutes / 60).toFixed(2)}h)`;
+        };
+        
+        const workStatus = data.clock_in_time && !data.clock_out_time ? 
+            '<span class="text-green-600 font-bold">勤務中</span>' : 
+            (data.clock_out_time ? '<span class="text-gray-600">退勤済み</span>' : '<span class="text-gray-400">未出勤</span>');
+        
+        container.innerHTML = `
+            <div class="bg-white rounded-lg shadow p-4 mb-4">
+                <div class="flex justify-between items-center mb-3">
+                    <h3 class="text-lg font-bold text-gray-800">
+                        <i class="fas fa-calendar-day mr-2"></i>今日の勤怠
+                    </h3>
+                    ${workStatus}
+                </div>
+                <div class="grid grid-cols-2 gap-3 text-sm">
+                    <div class="bg-blue-50 p-3 rounded">
+                        <div class="text-gray-600 mb-1">出勤</div>
+                        <div class="font-bold text-blue-600">${formatTime(data.clock_in_time)}</div>
+                    </div>
+                    <div class="bg-red-50 p-3 rounded">
+                        <div class="text-gray-600 mb-1">退勤</div>
+                        <div class="font-bold text-red-600">${formatTime(data.clock_out_time)}</div>
+                    </div>
+                    <div class="bg-yellow-50 p-3 rounded">
+                        <div class="text-gray-600 mb-1">休憩開始</div>
+                        <div class="font-bold text-yellow-600">${formatTime(data.break_start_time)}</div>
+                    </div>
+                    <div class="bg-yellow-50 p-3 rounded">
+                        <div class="text-gray-600 mb-1">休憩終了</div>
+                        <div class="font-bold text-yellow-600">${formatTime(data.break_end_time)}</div>
+                    </div>
+                </div>
+                <div class="mt-4 pt-4 border-t border-gray-200">
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <div class="text-gray-600 text-sm">勤務時間</div>
+                            <div class="font-bold text-gray-800">${formatMinutes(data.work_minutes)}</div>
+                        </div>
+                        <div>
+                            <div class="text-gray-600 text-sm">残業時間</div>
+                            <div class="font-bold text-orange-600">${formatMinutes(data.overtime_minutes)}</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+    
+    // 月次履歴取得
+    async loadMonthlyHistory() {
+        try {
+            const monthSelector = document.getElementById('monthSelector');
+            const month = monthSelector ? monthSelector.value : this.getCurrentMonth();
+            
+            const response = await axios.get(`/api/attendance/my-history?month=${month}`, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const data = response.data;
+            this.displayMonthlySummary(data.summary, month);
+            this.displayHistoryTable(data.records, month);
+        } catch (error) {
+            console.error('月次履歴取得エラー:', error);
+        }
+    }
+    
+    // 月次サマリー表示
+    displayMonthlySummary(summary, month) {
+        const container = document.getElementById('monthlySummary');
+        if (!container) return;
+        
+        const [year, monthNum] = month.split('-');
+        
+        container.innerHTML = `
+            <div class="bg-white rounded-lg shadow mb-4">
+                <div id="summaryToggle" class="p-4 cursor-pointer flex justify-between items-center hover:bg-gray-50">
+                    <h3 class="text-lg font-bold text-gray-800">
+                        <i class="fas fa-chart-bar mr-2"></i>${year}年${monthNum}月のサマリー
+                    </h3>
+                    <span class="toggle-icon text-gray-600">▼</span>
+                </div>
+                <div id="summaryContent" class="hidden p-4 pt-0">
+                    <div class="grid grid-cols-2 gap-3 text-sm">
+                        <div class="bg-blue-50 p-3 rounded">
+                            <div class="text-gray-600 mb-1">出勤日数</div>
+                            <div class="font-bold text-blue-600 text-xl">${summary.total_work_days}日</div>
+                        </div>
+                        <div class="bg-green-50 p-3 rounded">
+                            <div class="text-gray-600 mb-1">総勤務時間</div>
+                            <div class="font-bold text-green-600 text-xl">${summary.total_work_hours}h</div>
+                            <div class="text-gray-500 text-xs mt-1">${Math.floor(summary.total_work_minutes / 60)}時間${summary.total_work_minutes % 60}分</div>
+                        </div>
+                        <div class="bg-orange-50 p-3 rounded">
+                            <div class="text-gray-600 mb-1">総残業時間</div>
+                            <div class="font-bold text-orange-600 text-xl">${summary.total_overtime_hours}h</div>
+                            <div class="text-gray-500 text-xs mt-1">${Math.floor(summary.total_overtime_minutes / 60)}時間${summary.total_overtime_minutes % 60}分</div>
+                        </div>
+                        <div class="bg-purple-50 p-3 rounded">
+                            <div class="text-gray-600 mb-1">平均勤務時間</div>
+                            <div class="font-bold text-purple-600 text-xl">${summary.average_work_hours}h</div>
+                        </div>
+                        <div class="bg-yellow-50 p-3 rounded">
+                            <div class="text-gray-600 mb-1">休日出勤</div>
+                            <div class="font-bold text-yellow-600 text-xl">${summary.total_holiday_work}日</div>
+                        </div>
+                        <div class="bg-pink-50 p-3 rounded">
+                            <div class="text-gray-600 mb-1">有給取得</div>
+                            <div class="font-bold text-pink-600 text-xl">${summary.total_paid_leaves}日</div>
+                        </div>
+                    </div>
+                    <div class="mt-4 p-3 bg-gray-50 rounded">
+                        <div class="text-xs text-gray-600 mb-2">
+                            <i class="fas fa-info-circle mr-1"></i>給与計算用データ（TKC形式）
+                        </div>
+                        <div class="grid grid-cols-3 gap-2 text-xs">
+                            <div>
+                                <span class="text-gray-600">出勤時間:</span>
+                                <span class="font-bold ml-1">${summary.total_work_hours}時間</span>
+                            </div>
+                            <div>
+                                <span class="text-gray-600">時間外労働:</span>
+                                <span class="font-bold ml-1">${summary.total_overtime_hours}時間</span>
+                            </div>
+                            <div>
+                                <span class="text-gray-600">有休日数:</span>
+                                <span class="font-bold ml-1">${summary.total_paid_leaves}日</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+        
+        // サマリー折りたたみのイベントリスナーを再設定
+        const summaryToggle = document.getElementById('summaryToggle');
+        if (summaryToggle) {
+            summaryToggle.addEventListener('click', () => {
+                const summaryContent = document.getElementById('summaryContent');
+                const toggleIcon = summaryToggle.querySelector('.toggle-icon');
+                summaryContent.classList.toggle('hidden');
+                toggleIcon.textContent = summaryContent.classList.contains('hidden') ? '▼' : '▲';
+            });
+        }
+    }
+    
+    // 履歴テーブル表示
+    displayHistoryTable(records, month) {
+        const container = document.getElementById('historyTable');
+        if (!container) return;
+        
+        const formatTime = (timeStr) => {
+            if (!timeStr) return '-';
+            return new Date(timeStr).toLocaleTimeString('ja-JP', { 
+                hour: '2-digit', 
+                minute: '2-digit' 
+            });
+        };
+        
+        const formatMinutes = (minutes) => {
+            if (!minutes) return '-';
+            const hours = Math.floor(minutes / 60);
+            const mins = minutes % 60;
+            return `${hours}h${mins}m`;
+        };
+        
+        const formatDecimalHours = (minutes) => {
+            if (!minutes) return '0.00h';
+            return `${(minutes / 60).toFixed(2)}h`;
+        };
+        
+        const rows = records.map(record => {
+            const date = new Date(record.date + 'T00:00:00+09:00');
+            const dateStr = `${date.getMonth() + 1}/${date.getDate()}`;
+            const dayOfWeek = ['日', '月', '火', '水', '木', '金', '土'][date.getDay()];
+            const dayClass = date.getDay() === 0 ? 'text-red-600' : date.getDay() === 6 ? 'text-blue-600' : '';
+            
+            const warningClass = record.work_minutes > 600 ? 'bg-yellow-50' : '';
+            const holidayClass = record.is_holiday_work ? 'bg-blue-50' : '';
+            
+            return `
+                <tr class="${warningClass} ${holidayClass} hover:bg-gray-50">
+                    <td class="px-3 py-2 text-sm">
+                        <span class="${dayClass}">${dateStr} (${dayOfWeek})</span>
+                        ${record.is_holiday_work ? '<span class="ml-1 text-xs text-blue-600">休日</span>' : ''}
+                    </td>
+                    <td class="px-3 py-2 text-sm">${formatTime(record.clock_in_time)}</td>
+                    <td class="px-3 py-2 text-sm">${formatTime(record.clock_out_time)}</td>
+                    <td class="px-3 py-2 text-sm font-bold">${formatDecimalHours(record.work_minutes)}</td>
+                    <td class="px-3 py-2 text-sm text-orange-600">${formatDecimalHours(record.overtime_minutes)}</td>
+                    ${record.work_minutes > 600 ? '<td class="px-3 py-2 text-xs text-yellow-700"><i class="fas fa-exclamation-triangle"></i></td>' : '<td></td>'}
+                </tr>
+            `;
+        }).join('');
+        
+        container.innerHTML = `
+            <div class="bg-white rounded-lg shadow overflow-hidden">
+                <div class="overflow-x-auto max-h-96 overflow-y-auto">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-100 sticky top-0">
+                            <tr>
+                                <th class="px-3 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">日付</th>
+                                <th class="px-3 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">出勤</th>
+                                <th class="px-3 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">退勤</th>
+                                <th class="px-3 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">勤務</th>
+                                <th class="px-3 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">残業</th>
+                                <th class="px-3 py-3"></th>
+                            </tr>
+                        </thead>
+                        <tbody class="bg-white divide-y divide-gray-200">
+                            ${rows || '<tr><td colspan="6" class="px-3 py-4 text-center text-gray-500">勤怠データがありません</td></tr>'}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        `;
+    }
+    
+    // 現在の月を取得（YYYY-MM形式）
+    getCurrentMonth() {
+        const now = new Date();
+        const year = now.getFullYear();
+        const month = String(now.getMonth() + 1).padStart(2, '0');
+        return `${year}-${month}`;
     }
     
     async logout() {

@@ -1827,6 +1827,29 @@ app.get('/employee', (c) => {
                     
                     <div id="messageArea" class="mt-4"></div>
                 </div>
+                
+                <!-- 今日の勤怠 -->
+                <div id="todayAttendance" class="max-w-md mx-auto mt-4"></div>
+                
+                <!-- 月次サマリー -->
+                <div id="monthlySummary" class="max-w-md mx-auto mt-4"></div>
+                
+                <!-- 勤怠履歴 -->
+                <div class="max-w-md mx-auto mt-4">
+                    <div class="bg-white rounded-lg shadow p-4 mb-4">
+                        <div class="flex justify-between items-center mb-3">
+                            <h3 class="text-lg font-bold text-gray-800">
+                                <i class="fas fa-history mr-2"></i>勤怠履歴
+                            </h3>
+                            <select id="monthSelector" class="px-3 py-1 border border-gray-300 rounded text-sm">
+                                <option value="${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}">${new Date().getFullYear()}年${new Date().getMonth() + 1}月</option>
+                                <option value="${new Date().getFullYear()}-${String(new Date().getMonth()).padStart(2, '0')}">${new Date().getFullYear()}年${new Date().getMonth() === 0 ? 12 : new Date().getMonth()}月</option>
+                                <option value="${new Date().getMonth() === 0 ? new Date().getFullYear() - 1 : new Date().getFullYear()}-${String(new Date().getMonth() === 0 ? 11 : new Date().getMonth() - 1).padStart(2, '0')}">${new Date().getMonth() <= 1 ? new Date().getFullYear() - 1 : new Date().getFullYear()}年${new Date().getMonth() <= 1 ? (new Date().getMonth() === 0 ? 11 : 12) : new Date().getMonth() - 1}月</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div id="historyTable"></div>
+                </div>
             </div>
         </div>
         
