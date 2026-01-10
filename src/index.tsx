@@ -668,29 +668,6 @@ app.post('/api/attendance/clock-in', async (c) => {
     return c.json({ error: '出勤打刻に失敗しました' }, 500)
   }
 })
-        
-        return c.json({ 
-          message: '出勤打刻完了（警告：連続勤務4日目です。明日は休日を推奨します）',
-          clock_in_time: now,
-          warning: '連続勤務4日目です',
-          consecutive_days: consecutiveDays 
-        })
-      }
-    }
-    
-    // 出勤記録を挿入または更新
-    await c.env.DB.prepare(
-      `INSERT OR REPLACE INTO attendance_records 
-       (employee_id, date, clock_in_time, location, is_holiday_work, updated_at) 
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).bind(employee_id, today, now, location, is_holiday_work || false, now).run()
-    
-    return c.json({ message: '出勤打刻完了', clock_in_time: now })
-  } catch (error) {
-    console.error('Clock-in error:', error)
-    return c.json({ error: '出勤打刻に失敗しました' }, 500)
-  }
-})
 
 // 退勤打刻（残業・deep夜勤務時間計算付き）
 app.post('/api/attendance/clock-out', async (c) => {
