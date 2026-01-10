@@ -192,6 +192,49 @@ async function checkAnnualPaidLeaves(db: D1Database, employeeId: string, targetD
   return { paidLeavesTaken, remainingPaidLeaves }
 }
 
+// 始業時刻で丸める関数（早朝業務フラグがOFFの場合に使用）
+function roundToStandardStartTime(clockInTime: string, standardStartTime: string, isEarlyWork: boolean): string {
+  // 早朝業務フラグがONの場合、丸めない
+  if (isEarlyWork) {
+    return clockInTime
+  }
+  
+  // ISO形式の時刻から時間部分を抽出
+  let clockInHHMM: string
+  if (clockInTime.includes('T')) {
+    // ISO形式: "2026-01-10T07:50:00+09:00"
+    const timeMatch = clockInTime.match(/T(\d{2}:\d{2})/)
+    if (timeMatch) {
+      clockInHHMM = timeMatch[1]
+    } else {
+      return clockInTime // パース失敗時はそのまま返す
+    }
+  } else {
+    // HH:MM形式: "07:50"
+    clockInHHMM = clockInTime
+  }
+  
+  // 時刻を分に変換して比較
+  const [clockInHour, clockInMin] = clockInHHMM.split(':').map(Number)
+  const [standardHour, standardMin] = standardStartTime.split(':').map(Number)
+  
+  const clockInTotalMin = clockInHour * 60 + clockInMin
+  const standardTotalMin = standardHour * 60 + standardMin
+  
+  // 始業時刻より早い場合は始業時刻に丸める
+  if (clockInTotalMin < standardTotalMin) {
+    // ISO形式の場合は時刻部分を置換
+    if (clockInTime.includes('T')) {
+      return clockInTime.replace(/T\d{2}:\d{2}/, `T${standardStartTime}`)
+    } else {
+      return standardStartTime
+    }
+  }
+  
+  // 始業時刻以降の場合はそのまま（遅刻含む）
+  return clockInTime
+}
+
 // 勤務時間を計算する関数
 function calculateWorkMinutes(startTime: string, endTime: string, breakMinutes: number = 0): number {
   const [startHour, startMin] = startTime.split(':').map(Number)
@@ -414,11 +457,12 @@ app.post('/api/employees', async (c) => {
     const result = await c.env.DB.prepare(
       `INSERT INTO employees (
         employee_number, name, email, department, position, 
-        employee_type, hourly_wage, monthly_salary, active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        employee_type, hourly_wage, monthly_salary, standard_start_time, active, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
     ).bind(
       newEmployeeNumber, name, email || null, department || null, position || null,
       employee_type, hourly_wage || null, monthly_salary || null,
+      employee_type === 'employee' ? '08:00' : '09:00', // デフォルト：employee=8時、temp=9時
       getJSTNow(), getJSTNow()
     ).run()
 
@@ -433,7 +477,8 @@ app.post('/api/employees', async (c) => {
         position,
         employee_type,
         hourly_wage,
-        monthly_salary
+        monthly_salary,
+        standard_start_time: employee_type === 'employee' ? '08:00' : '09:00'
       }
     })
 
@@ -471,6 +516,7 @@ app.put('/api/employees/:id', async (c) => {
       employee_type,
       hourly_wage,
       monthly_salary,
+      standard_start_time,
       active
     } = await c.req.json()
 
@@ -487,11 +533,13 @@ app.put('/api/employees/:id', async (c) => {
     await c.env.DB.prepare(
       `UPDATE employees SET 
         employee_number = ?, name = ?, email = ?, department = ?, position = ?,
-        employee_type = ?, hourly_wage = ?, monthly_salary = ?, active = ?, updated_at = ?
+        employee_type = ?, hourly_wage = ?, monthly_salary = ?, 
+        standard_start_time = ?, active = ?, updated_at = ?
        WHERE id = ?`
     ).bind(
       employee_number, name, email || null, department || null, position || null,
-      employee_type, hourly_wage || null, monthly_salary || null, active ? 1 : 0,
+      employee_type, hourly_wage || null, monthly_salary || null,
+      standard_start_time || '09:00', active ? 1 : 0,
       getJSTNow(), employeeId
     ).run()
 
@@ -548,10 +596,23 @@ app.delete('/api/employees/:id', async (c) => {
 // 出勤打刻（連続勤務制限チェック付き）
 app.post('/api/attendance/clock-in', async (c) => {
   try {
-    const { employee_id, location, is_holiday_work, client_time } = await c.req.json()
+    const { employee_id, location, is_holiday_work, is_early_work, client_time } = await c.req.json()
     // クライアント時間を使用、フォールバックでサーバー時間
     const now = client_time || getJSTNow()
     const today = now.split('T')[0]
+    
+    // 従業員情報を取得（所定始業時刻を含む）
+    const employee = await c.env.DB.prepare(
+      'SELECT standard_start_time FROM employees WHERE id = ?'
+    ).bind(employee_id).first()
+    
+    if (!employee) {
+      return c.json({ error: '従業員が見つかりません' }, 404)
+    }
+    
+    // 始業時刻で丸める（早朝業務フラグがOFFの場合）
+    const standardStartTime = employee.standard_start_time || '09:00'
+    const roundedClockIn = roundToStandardStartTime(now, standardStartTime, is_early_work || false)
     
     // 既存の記録をチェック
     const existing = await c.env.DB.prepare(
@@ -574,9 +635,39 @@ app.post('/api/attendance/clock-in', async (c) => {
         // 警告は出すが出勤は許可
         await c.env.DB.prepare(
           `INSERT OR REPLACE INTO attendance_records 
-           (employee_id, date, clock_in_time, location, is_holiday_work, updated_at) 
-           VALUES (?, ?, ?, ?, ?, ?)`
-        ).bind(employee_id, today, now, location, is_holiday_work || false, now).run()
+           (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, updated_at) 
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, now).run()
+        
+        return c.json({ 
+          message: '出勤打刻完了（警告：連続勤務4日目です。明日は休日を推奨します）',
+          clock_in_time: roundedClockIn,
+          actual_clock_in_time: now,
+          rounded: roundedClockIn !== now,
+          warning: '連続勤務4日目です',
+          consecutive_days: consecutiveDays 
+        })
+      }
+    }
+    
+    // 出勤記録を挿入または更新
+    await c.env.DB.prepare(
+      `INSERT OR REPLACE INTO attendance_records 
+       (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, updated_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, now).run()
+    
+    return c.json({ 
+      message: '出勤打刻完了', 
+      clock_in_time: roundedClockIn,
+      actual_clock_in_time: now,
+      rounded: roundedClockIn !== now
+    })
+  } catch (error) {
+    console.error('Clock in error:', error)
+    return c.json({ error: '出勤打刻に失敗しました' }, 500)
+  }
+})
         
         return c.json({ 
           message: '出勤打刻完了（警告：連続勤務4日目です。明日は休日を推奨します）',
