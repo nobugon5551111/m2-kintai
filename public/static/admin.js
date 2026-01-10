@@ -1804,6 +1804,17 @@ class AdminApp {
                             <option value="miscellaneous" ${employee?.employee_type === 'miscellaneous' ? 'selected' : ''}>雑給</option>
                         </select>
                     </div>
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-2">所定始業時刻</label>
+                        <select id="standardStartTime" class="w-full p-2 border border-gray-300 rounded-md">
+                            <option value="08:00" ${employee?.standard_start_time === '08:00' ? 'selected' : ''}>08:00（配送・現場業務）</option>
+                            <option value="09:00" ${employee?.standard_start_time === '09:00' || !employee?.standard_start_time ? 'selected' : ''}>09:00（事務系）</option>
+                        </select>
+                        <p class="text-xs text-gray-500 mt-1">
+                            <i class="fas fa-info-circle mr-1"></i>
+                            早朝業務チェックなしの場合、この時刻に丸められます
+                        </p>
+                    </div>
                     ${isEdit ? `
                     <div class="mb-4">
                         <label class="block text-sm font-medium text-gray-700 mb-2">ステータス</label>
@@ -1868,6 +1879,7 @@ class AdminApp {
                 department: document.getElementById('employeeDepartment').value,
                 position: document.getElementById('employeePosition').value,
                 employee_type: document.getElementById('employeeType').value,
+                standard_start_time: document.getElementById('standardStartTime').value,
             };
             
             if (isEdit) {

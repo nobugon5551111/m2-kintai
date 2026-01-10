@@ -101,14 +101,24 @@ class EmployeeApp {
     
     async handleClockIn() {
         try {
+            // 早朝業務チェックボックスの状態を取得
+            const isEarlyWork = document.getElementById('isEarlyWork')?.checked || false;
+            
             const response = await axios.post('/api/attendance/clock-in', {
                 employee_id: this.user.id,
-                location: 'モバイル'
+                location: 'モバイル',
+                is_early_work: isEarlyWork
             }, {
                 headers: { Authorization: `Bearer ${this.sessionToken}` }
             });
             
-            if (response.data.warning) {
+            // 丸め処理の通知
+            if (response.data.rounded) {
+                this.showMessage(
+                    `出勤打刻が完了しました\n実打刻: ${response.data.actual_clock_in_time.substring(11, 16)}\n記録時刻: ${response.data.clock_in_time.substring(11, 16)}（始業時刻に丸め）`, 
+                    'info'
+                );
+            } else if (response.data.warning) {
                 this.showMessage(response.data.message, 'warning');
             } else {
                 this.showMessage('出勤打刻が完了しました', 'success');

@@ -1892,6 +1892,21 @@ app.get('/employee', (c) => {
                             <div id="currentDate" class="text-gray-600"></div>
                         </div>
                         
+                        <!-- 早朝業務チェックボックス -->
+                        <div class="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                            <label class="flex items-center cursor-pointer">
+                                <input type="checkbox" id="isEarlyWork" class="w-5 h-5 text-blue-600 border-gray-300 rounded focus:ring-blue-500 mr-3">
+                                <div>
+                                    <div class="font-medium text-gray-800">
+                                        <i class="fas fa-sun text-orange-500 mr-2"></i>早朝業務
+                                    </div>
+                                    <div class="text-xs text-gray-600 mt-1">
+                                        始業時刻より前から業務を開始する場合はチェック
+                                    </div>
+                                </div>
+                            </label>
+                        </div>
+                        
                         <div class="grid grid-cols-2 gap-4">
                             <button id="clockInBtn" class="bg-blue-600 text-white py-4 px-4 rounded-lg hover:bg-blue-700 transition-colors">
                                 <i class="fas fa-sign-in-alt text-2xl mb-2"></i>
