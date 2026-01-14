@@ -705,30 +705,60 @@ class AdminApp {
         const clockOut = document.getElementById('editClockOut').value;
         const breakStart = document.getElementById('editBreakStart').value;
         const breakEnd = document.getElementById('editBreakEnd').value;
-        const breakMinutes = parseInt(document.getElementById('editBreakMinutes').value) || 0;
-        const overtimeMinutes = parseInt(document.getElementById('editOvertimeMinutes').value) || 0;
+        const breakMinutesInput = document.getElementById('editBreakMinutes').value;
+        const overtimeMinutesInput = document.getElementById('editOvertimeMinutes').value;
         const notes = document.getElementById('editNotes').value;
         const reason = document.getElementById('editReason').value;
         
-        // 勤務時間を再計算
-        let workMinutes = 0;
+        // 部分更新: 入力された項目のみを送信
+        const updateData = {
+            modification_reason: reason || '管理者による修正'
+        };
+        
+        // 出勤時刻が入力されている場合のみ追加
+        if (clockIn) {
+            updateData.clock_in_time = clockIn;
+        }
+        
+        // 退勤時刻が入力されている場合のみ追加
+        if (clockOut) {
+            updateData.clock_out_time = clockOut;
+        }
+        
+        // 休憩開始時刻が入力されている場合のみ追加
+        if (breakStart) {
+            updateData.break_start_time = breakStart;
+        }
+        
+        // 休憩終了時刻が入力されている場合のみ追加
+        if (breakEnd) {
+            updateData.break_end_time = breakEnd;
+        }
+        
+        // 休憩時間が入力されている場合のみ追加
+        if (breakMinutesInput !== '') {
+            updateData.break_minutes = parseInt(breakMinutesInput) || 0;
+        }
+        
+        // 残業時間が入力されている場合のみ追加
+        if (overtimeMinutesInput !== '') {
+            updateData.overtime_minutes = parseInt(overtimeMinutesInput) || 0;
+        }
+        
+        // 勤務時間を計算（出勤・退勤が両方入力されている場合のみ）
         if (clockIn && clockOut) {
             const startTime = new Date(clockIn);
             const endTime = new Date(clockOut);
-            workMinutes = Math.ceil((endTime - startTime) / (1000 * 60)) - breakMinutes;
+            const breakMins = breakMinutesInput !== '' ? parseInt(breakMinutesInput) : 0;
+            updateData.work_minutes = Math.ceil((endTime - startTime) / (1000 * 60)) - breakMins;
         }
         
-        const updateData = {
-            clock_in_time: clockIn || null,
-            clock_out_time: clockOut || null,
-            break_start_time: breakStart || null,
-            break_end_time: breakEnd || null,
-            break_minutes: breakMinutes,
-            work_minutes: workMinutes,
-            overtime_minutes: overtimeMinutes,
-            notes: notes,
-            modification_reason: reason
-        };
+        // 備考が入力されている場合のみ追加
+        if (notes !== '') {
+            updateData.notes = notes;
+        }
+        
+        console.log('送信データ:', updateData);
         
         try {
             await axios.put(`/api/admin/attendance/${recordId}`, updateData, {

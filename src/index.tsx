@@ -1366,6 +1366,18 @@ app.put('/api/admin/attendance/:id', async (c) => {
       return c.json({ error: '勤怠記録が見つかりません' }, 404)
     }
     
+    // 部分更新: 送信された項目のみを更新、未送信の項目は既存値を保持
+    const mergedData = {
+      clock_in_time: updateData.clock_in_time !== undefined ? updateData.clock_in_time : existingRecord.clock_in_time,
+      clock_out_time: updateData.clock_out_time !== undefined ? updateData.clock_out_time : existingRecord.clock_out_time,
+      break_start_time: updateData.break_start_time !== undefined ? updateData.break_start_time : existingRecord.break_start_time,
+      break_end_time: updateData.break_end_time !== undefined ? updateData.break_end_time : existingRecord.break_end_time,
+      break_minutes: updateData.break_minutes !== undefined ? updateData.break_minutes : existingRecord.break_minutes,
+      work_minutes: updateData.work_minutes !== undefined ? updateData.work_minutes : existingRecord.work_minutes,
+      overtime_minutes: updateData.overtime_minutes !== undefined ? updateData.overtime_minutes : existingRecord.overtime_minutes,
+      notes: updateData.notes !== undefined ? updateData.notes : existingRecord.notes
+    }
+    
     // 修正履歴を記録
     await c.env.DB.prepare(
       `INSERT INTO attendance_modifications 
@@ -1376,7 +1388,7 @@ app.put('/api/admin/attendance/:id', async (c) => {
       session.employee_id,
       'update',
       JSON.stringify(existingRecord),
-      JSON.stringify(updateData),
+      JSON.stringify(mergedData),
       updateData.modification_reason || '管理者による修正'
     ).run()
     
@@ -1388,10 +1400,10 @@ app.put('/api/admin/attendance/:id', async (c) => {
            break_minutes = ?, work_minutes = ?, overtime_minutes = ?, notes = ?, updated_at = ?
        WHERE id = ?`
     ).bind(
-      updateData.clock_in_time, updateData.clock_out_time, 
-      updateData.break_start_time, updateData.break_end_time,
-      updateData.break_minutes, updateData.work_minutes, 
-      updateData.overtime_minutes, updateData.notes, now, recordId
+      mergedData.clock_in_time, mergedData.clock_out_time, 
+      mergedData.break_start_time, mergedData.break_end_time,
+      mergedData.break_minutes, mergedData.work_minutes, 
+      mergedData.overtime_minutes, mergedData.notes, now, recordId
     ).run()
     
     return c.json({ message: '勤怠記録を修正しました' })
