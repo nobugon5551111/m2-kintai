@@ -1056,7 +1056,10 @@ app.get('/api/attendance', async (c) => {
         break_minutes: record.break_minutes || 0,
         work_minutes: workMinutes,
         overtime_minutes: overtimeMinutes,
-        notes: record.notes || ''
+        notes: record.notes || '',
+        login_source: record.login_source || 'unknown',
+        login_location: record.login_location || 'unknown',
+        client_ip: record.client_ip || null
       }
     })
     
@@ -1806,6 +1809,18 @@ app.get('/', (c) => {
         </div>
         
         <script>
+            // URLパラメータを取得してlocalStorageに保存
+            const urlParams = new URLSearchParams(window.location.search);
+            const source = urlParams.get('source');
+            const location = urlParams.get('location');
+            
+            if (source) {
+                localStorage.setItem('login_source', source);
+            }
+            if (location) {
+                localStorage.setItem('login_location', location);
+            }
+            
             document.getElementById('loginForm').addEventListener('submit', async (e) => {
                 e.preventDefault();
                 

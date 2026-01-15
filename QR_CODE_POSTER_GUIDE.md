@@ -1,237 +1,254 @@
-# QRコード出勤管理システム - QRコードポスター
+# QRコードポスター生成ガイド
 
-**事務所・現場用の出勤QRコードポスター**
+## 概要
+
+勤怠管理システムでは、QRコード経由のログインと通常のブックマーク経由のログインを区別して記録できます。各現場や事務所にQRコードポスターを設置することで、従業員の出勤場所を自動的に記録できます。
+
+## 実装完了済み機能
+
+✅ **データベース**: login_source, login_location, client_ip 列を追加
+✅ **バックエンドAPI**: 出勤打刻時にログイン情報とIPアドレスを記録
+✅ **フロントエンド**: 
+  - ログイン画面でURLパラメータをlocalStorageに保存
+  - 出勤打刻時にlocalStorageから情報を取得してAPIに送信
+✅ **管理者画面**: ログイン方法・場所・IPアドレスを表示
+✅ **QRコードポスター**: 事務所・現場A・現場B用のHTML生成機能
+
+## QRコードポスターの生成方法
+
+### 1. 既存のQRコードポスターにアクセス
+
+システムには以下の3つのQRコードポスター生成ページが用意されています:
+
+1. **事務所用**: `https://your-domain.pages.dev/qr-office.html`
+2. **現場A用**: `https://your-domain.pages.dev/qr-site-a.html`
+3. **現場B用**: `https://your-domain.pages.dev/qr-site-b.html`
+
+### 2. QRコードの内容
+
+各QRコードには以下のURLパラメータが含まれています:
+
+- **事務所**: `?source=qr&location=office`
+- **現場A**: `?source=qr&location=site-a`
+- **現場B**: `?source=qr&location=site-b`
+
+### 3. 印刷手順
+
+1. ブラウザで上記のURLにアクセス
+2. QRコードが自動生成されます
+3. 「印刷する」ボタンをクリック
+4. A4用紙に印刷（カラー推奨）
+5. ラミネート加工すると耐久性が向上します
+
+### 4. 設置場所
+
+| QRコード | 推奨設置場所 |
+|---------|------------|
+| 事務所用 | 事務所入口、タイムカード置き場 |
+| 現場A用 | 現場A入口、休憩室 |
+| 現場B用 | 現場B入口、休憩室 |
+
+## 新しい現場を追加する方法
+
+### ステップ1: 新しいQRコードポスターHTMLを作成
+
+`/home/user/webapp/public/qr-site-c.html` を作成:
+
+```html
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>現場C用 QRコード - 勤怠管理システム</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+    <style>
+        @media print {
+            .no-print { display: none; }
+            body { margin: 0; }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 p-8">
+    <div class="max-w-2xl mx-auto bg-white rounded-lg shadow-lg p-8 text-center">
+        <h1 class="text-3xl font-bold text-green-600 mb-4">📱 勤怠管理システム</h1>
+        <h2 class="text-2xl font-bold text-gray-800 mb-2">現場C用 QRコード</h2>
+        <p class="text-gray-600 mb-8">スマートフォンで読み取って出勤打刻してください</p>
+        
+        <div class="bg-gray-50 p-8 rounded-lg mb-6">
+            <canvas id="qrcode" class="mx-auto"></canvas>
+        </div>
+        
+        <div class="bg-green-50 border-l-4 border-green-500 p-4 mb-6 text-left">
+            <h3 class="font-bold text-green-800 mb-2">📖 使い方</h3>
+            <ol class="list-decimal list-inside text-gray-700 space-y-1">
+                <li>スマートフォンのカメラでQRコードを読み取る</li>
+                <li>ログイン画面が表示されたらログイン</li>
+                <li>「出勤」ボタンを押して打刻完了</li>
+            </ol>
+        </div>
+        
+        <div class="text-sm text-gray-500 mb-6">
+            <p id="url-display" class="font-mono bg-gray-100 p-2 rounded"></p>
+        </div>
+        
+        <button onclick="window.print()" class="no-print bg-green-600 text-white px-6 py-3 rounded-lg font-bold hover:bg-green-700 transition">
+            🖨️ 印刷する
+        </button>
+    </div>
+    
+    <script>
+        const baseUrl = window.location.origin;
+        const qrUrl = `${baseUrl}/?source=qr&location=site-c`; // 🔥 ここを変更
+        
+        QRCode.toCanvas(document.getElementById('qrcode'), qrUrl, {
+            width: 300,
+            margin: 2,
+            color: {
+                dark: '#000000',
+                light: '#FFFFFF'
+            }
+        }, function (error) {
+            if (error) console.error(error);
+            console.log('QR code generated successfully!');
+        });
+        
+        document.getElementById('url-display').textContent = qrUrl;
+    </script>
+</body>
+</html>
+```
+
+### ステップ2: ビルドとデプロイ
+
+```bash
+cd /home/user/webapp
+npm run build
+npm run deploy
+```
+
+### ステップ3: アクセスして印刷
+
+`https://your-domain.pages.dev/qr-site-c.html` にアクセスして印刷します。
+
+## 動作の仕組み
+
+### 1. QRコード読み取り時
+
+```
+従業員がQRコードをスキャン
+↓
+ログイン画面が開く（URLパラメータ付き: ?source=qr&location=office）
+↓
+JavaScriptがURLパラメータを検出
+↓
+localStorageに保存:
+  - login_source: "qr"
+  - login_location: "office"
+↓
+従業員がログイン
+```
+
+### 2. 出勤打刻時
+
+```
+従業員が「出勤」ボタンをクリック
+↓
+フロントエンドがlocalStorageから情報を取得
+↓
+APIに送信:
+  {
+    "employee_id": 4,
+    "location": "モバイル",
+    "is_early_work": false,
+    "login_source": "qr",        // localStorageから
+    "login_location": "office"   // localStorageから
+  }
+↓
+サーバーがIPアドレスも自動取得
+↓
+データベースに記録:
+  - login_source: "qr"
+  - login_location: "office"
+  - client_ip: "203.0.113.10"
+↓
+localStorageから削除（使い捨て）
+```
+
+### 3. ブックマーク経由の場合
+
+```
+従業員がブックマークからログイン
+↓
+URLパラメータなし
+↓
+localStorageに何も保存されない
+↓
+出勤打刻時:
+  - login_source: "bookmark"（デフォルト値）
+  - login_location: "unknown"（デフォルト値）
+  - client_ip: 自動取得
+```
+
+## 管理者画面での確認方法
+
+1. 管理者としてログイン
+2. 「勤怠管理」タブを選択
+3. 勤怠記録一覧で以下の情報を確認:
+   - **ログイン方法**: `qr` または `bookmark`
+   - **ログイン場所**: `office`, `site-a`, `site-b`, `unknown`
+   - **IPアドレス**: クライアントのIPアドレス
+
+### 管理者画面の表示例
+
+| 日付 | 従業員 | 出勤 | 退勤 | ログイン方法 | ログイン場所 | IPアドレス |
+|------|--------|------|------|------------|------------|-----------|
+| 2026-01-15 | 井上 | 09:00 | 18:00 | qr | office | 203.0.113.10 |
+| 2026-01-15 | 高田 | 08:00 | 17:00 | bookmark | unknown | 180.123.45.67 |
+| 2026-01-15 | 武田 | 07:30 | 16:30 | qr | site-a | 203.0.113.20 |
+
+## トラブルシューティング
+
+### Q1: QRコードが表示されない
+
+**A**: ブラウザのJavaScriptが有効になっているか確認してください。また、CDNライブラリ（qrcode.js）が読み込めているか確認してください。
+
+### Q2: QRコードをスキャンしてもログイン情報が記録されない
+
+**A**: 以下を確認してください:
+- URLパラメータが正しく含まれているか（ブラウザのアドレスバーで確認）
+- JavaScriptコンソールでlocalStorageの内容を確認: `localStorage.getItem('login_source')`
+- 出勤打刻後、localStorageから削除されているか確認
+
+### Q3: 「bookmark」と表示されてしまう
+
+**A**: QRコードを読み取らずに直接ログイン画面を開いた場合、URLパラメータがないため「bookmark」と記録されます。これは正常な動作です。
+
+### Q4: IPアドレスが「127.0.0.1」になっている
+
+**A**: ローカル開発環境ではループバックアドレスが記録されます。本番環境では実際のIPアドレスが記録されます。
+
+## セキュリティ上の注意
+
+1. **QRコードの管理**: QRコードポスターは従業員専用エリアに設置してください
+2. **不正使用の防止**: 管理者は定期的にログイン場所とIPアドレスを確認してください
+3. **写真撮影の禁止**: QRコードの写真撮影を禁止するルールを設けることを推奨します
+
+## まとめ
+
+QRコード判別機能により、以下が実現されました:
+
+✅ 出勤場所の自動記録（事務所・現場A・現場B）
+✅ ログイン方法の区別（QRコード・ブックマーク）
+✅ IPアドレスの自動記録
+✅ 管理者画面での一覧表示
+✅ 簡単な現場追加（HTMLファイルを1つ作成するだけ）
+
+これにより、従業員がどこから出勤打刻したかを正確に把握できるようになりました。
 
 ---
 
-## 📱 事務所用QRコード
-
-### **URL**: 
-```
-https://attendance-management-system-7kt.pages.dev?source=qr&location=office
-```
-
-### **使い方**:
-1. スマートフォンでこのQRコードをスキャン
-2. ログイン画面が表示されたらログイン
-3. 「出勤」ボタンをタップ
-
-```
-┌─────────────────────────────────────────┐
-│                                         │
-│     📍 事務所（Office）                  │
-│                                         │
-│     [QRコード画像をここに配置]           │
-│                                         │
-│     出勤時にスキャンしてください          │
-│                                         │
-│     URL:                                │
-│     attendance-management-system        │
-│     -7kt.pages.dev?source=qr            │
-│     &location=office                    │
-│                                         │
-└─────────────────────────────────────────┘
-```
-
----
-
-## 📱 現場A用QRコード
-
-### **URL**: 
-```
-https://attendance-management-system-7kt.pages.dev?source=qr&location=site-a
-```
-
-### **使い方**:
-1. スマートフォンでこのQRコードをスキャン
-2. ログイン画面が表示されたらログイン
-3. 「出勤」ボタンをタップ
-
-```
-┌─────────────────────────────────────────┐
-│                                         │
-│     📍 現場A（Site A）                   │
-│                                         │
-│     [QRコード画像をここに配置]           │
-│                                         │
-│     出勤時にスキャンしてください          │
-│                                         │
-│     URL:                                │
-│     attendance-management-system        │
-│     -7kt.pages.dev?source=qr            │
-│     &location=site-a                    │
-│                                         │
-└─────────────────────────────────────────┘
-```
-
----
-
-## 📱 現場B用QRコード
-
-### **URL**: 
-```
-https://attendance-management-system-7kt.pages.dev?source=qr&location=site-b
-```
-
-### **使い方**:
-1. スマートフォンでこのQRコードをスキャン
-2. ログイン画面が表示されたらログイン
-3. 「出勤」ボタンをタップ
-
-```
-┌─────────────────────────────────────────┐
-│                                         │
-│     📍 現場B（Site B）                   │
-│                                         │
-│     [QRコード画像をここに配置]           │
-│                                         │
-│     出勤時にスキャンしてください          │
-│                                         │
-│     URL:                                │
-│     attendance-management-system        │
-│     -7kt.pages.dev?source=qr            │
-│     &location=site-b                    │
-│                                         │
-└─────────────────────────────────────────┘
-```
-
----
-
-## 🔧 QRコード生成方法
-
-### **オンラインQRコード生成ツール**
-
-以下のサイトで上記URLからQRコードを生成できます：
-
-1. **QR Code Generator**: https://www.qr-code-generator.com/
-2. **QRのススメ**: https://qr.quel.jp/
-3. **Google Chart API**: https://chart.googleapis.com/chart?cht=qr&chs=300x300&chl=YOUR_URL
-
-### **生成手順**:
-
-1. 上記のいずれかのサイトにアクセス
-2. URLを入力（例: `https://attendance-management-system-7kt.pages.dev?source=qr&location=office`）
-3. サイズを「300x300」または「500x500」に設定
-4. QRコードを生成してダウンロード
-5. 画像を印刷してポスターに貼り付け
-
----
-
-## 📋 ポスター印刷ガイド
-
-### **推奨サイズ**
-- **A4サイズ**: 事務所の壁、入口
-- **A3サイズ**: 現場の大きな掲示板
-
-### **印刷設定**
-- **用紙**: A4またはA3の厚紙（推奨）
-- **カラー**: カラー印刷推奨（QRコードは白黒でも可）
-- **ラミネート**: 屋外や汚れやすい場所はラミネート加工推奨
-
-### **掲示場所**
-- 事務所: 入口、タイムカード置き場の近く
-- 現場: 詰所、入口、休憩所
-
----
-
-## 🎨 ポスターデザインテンプレート（A4）
-
-```
-╔═══════════════════════════════════════════════╗
-║                                               ║
-║     勤怠管理システム - 出勤QRコード            ║
-║                                               ║
-╠═══════════════════════════════════════════════╣
-║                                               ║
-║           📍 事務所（Office）                  ║
-║                                               ║
-║         ┌─────────────────────┐              ║
-║         │                     │              ║
-║         │                     │              ║
-║         │   [QRコード画像]     │              ║
-║         │                     │              ║
-║         │                     │              ║
-║         └─────────────────────┘              ║
-║                                               ║
-║    📱 スマホでスキャンして出勤打刻             ║
-║                                               ║
-║    ✅ 出勤時に必ずスキャンしてください         ║
-║    ✅ ログイン後「出勤」ボタンをタップ         ║
-║    ✅ 早朝業務の場合はチェックをON             ║
-║                                               ║
-║    ⚠️  ブックマークからの直接ログインは        ║
-║        位置確認ができません                   ║
-║                                               ║
-║    📞 問い合わせ: 管理者 ＿＿＿＿＿＿           ║
-║                                               ║
-╚═══════════════════════════════════════════════╝
-```
-
----
-
-## 📊 ログイン方法の違い
-
-| 方法 | ログイン情報 | 管理者画面の表示 | 推奨度 |
-|---|---|---|---|
-| **QRコード経由** | `source=qr`, `location=office` | 緑バッジ「QR」+ 事務所 | ⭐⭐⭐ 推奨 |
-| **ブックマーク経由** | `source=bookmark`, `location=unknown` | 青バッジ「ブックマーク」 | ⚠️ 要注意 |
-
----
-
-## 🔍 管理者向け：ログイン情報の確認方法
-
-### **勤怠管理画面で確認**
-
-管理者画面の「勤怠管理」タブで、各従業員のログイン方法を確認できます：
-
-- **緑バッジ「QR」**: QRコード経由で出勤（✅ 位置確認済み）
-- **青バッジ「ブックマーク」**: ブックマーク経由（⚠️ 位置未確認）
-- **灰バッジ「不明」**: 古いデータ（移行前の記録）
-
-### **統計情報**
-
-管理者は以下の統計を確認できます：
-- QR経由の出勤率
-- ブックマーク経由の出勤が多い従業員
-- 場所別の出勤統計
-
----
-
-## 📝 注意事項
-
-### **従業員への周知事項**
-
-1. ✅ **出勤時は必ずQRコードをスキャン**してください
-2. ✅ ブックマークから直接ログインすると、位置確認ができません
-3. ✅ 早朝業務の場合は、出勤前に「早朝業務」チェックをONにしてください
-4. ⚠️ QRコードのURLを保存しても意味がありません（位置情報が重要）
-
-### **管理者への注意事項**
-
-1. QRコードポスターは定期的に確認してください（破損・汚れ）
-2. ブックマーク経由が多い従業員には個別指導してください
-3. ログイン統計を定期的に確認してください
-
----
-
-## 🔄 今後の機能拡張
-
-### **検討中の機能**
-
-1. **ワンタイムQRコード**: 1分ごとに更新される動的QRコード
-2. **GPS位置情報**: QRコード + GPS で二重確認
-3. **顔認証**: QRコード + 顔認証で本人確認
-
----
-
-## 📄 ドキュメント情報
-
-| 項目 | 内容 |
-|---|---|
-| **作成日** | 2026年1月15日 |
-| **バージョン** | 1.0 |
-| **対象** | 管理者・従業員 |
-
----
-
-**QRコードポスターを印刷して、事務所・現場に掲示してください！**
+**作成日**: 2026-01-15
+**更新日**: 2026-01-15
+**バージョン**: 2.0

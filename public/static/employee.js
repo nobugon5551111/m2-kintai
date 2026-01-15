@@ -104,10 +104,9 @@ class EmployeeApp {
             // 早朝業務チェックボックスの状態を取得
             const isEarlyWork = document.getElementById('isEarlyWork')?.checked || false;
             
-            // URLパラメータからログイン情報を取得
-            const urlParams = new URLSearchParams(window.location.search);
-            const loginSource = urlParams.get('source') || 'bookmark'; // 'qr' or 'bookmark'
-            const loginLocation = urlParams.get('location') || 'unknown'; // 'office', 'site-a', etc.
+            // localStorageからログイン情報を取得
+            const loginSource = localStorage.getItem('login_source') || 'bookmark'; // 'qr' or 'bookmark'
+            const loginLocation = localStorage.getItem('login_location') || 'unknown'; // 'office', 'site-a', etc.
             
             const response = await axios.post('/api/attendance/clock-in', {
                 employee_id: this.user.id,
@@ -118,6 +117,10 @@ class EmployeeApp {
             }, {
                 headers: { Authorization: `Bearer ${this.sessionToken}` }
             });
+            
+            // 使用後は削除（次回のログインで新しい値が設定される）
+            localStorage.removeItem('login_source');
+            localStorage.removeItem('login_location');
             
             // 丸め処理の通知
             if (response.data.rounded) {

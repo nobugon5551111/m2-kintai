@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>現場A用 QRコード - 勤怠管理システム</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+    <style>
+        @media print {
+            .no-print { display: none; }
+            body { margin: 0; }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 p-8">
+    <div class="max-w-2xl mx-auto bg-white rounded-lg shadow-lg p-8 text-center">
+        <!-- タイトル -->
+        <h1 class="text-3xl font-bold text-orange-600 mb-4">📱 勤怠管理システム</h1>
+        <h2 class="text-2xl font-bold text-gray-800 mb-2">現場A用 QRコード</h2>
+        <p class="text-gray-600 mb-8">スマートフォンで読み取って出勤打刻してください</p>
+        
+        <!-- QRコード表示エリア -->
+        <div class="bg-gray-50 p-8 rounded-lg mb-6">
+            <canvas id="qrcode" class="mx-auto"></canvas>
+        </div>
+        
+        <!-- 使い方 -->
+        <div class="bg-orange-50 border-l-4 border-orange-500 p-4 mb-6 text-left">
+            <h3 class="font-bold text-orange-800 mb-2">📖 使い方</h3>
+            <ol class="list-decimal list-inside text-gray-700 space-y-1">
+                <li>スマートフォンのカメラでQRコードを読み取る</li>
+                <li>ログイン画面が表示されたらログイン</li>
+                <li>「出勤」ボタンを押して打刻完了</li>
+            </ol>
+        </div>
+        
+        <!-- 設置場所 -->
+        <div class="bg-green-50 border-l-4 border-green-500 p-4 mb-6 text-left">
+            <h3 class="font-bold text-green-800 mb-2">📍 設置場所</h3>
+            <p class="text-gray-700">現場A 入口・休憩室など</p>
+        </div>
+        
+        <!-- 注意事項 -->
+        <div class="bg-yellow-50 border-l-4 border-yellow-500 p-4 mb-6 text-left">
+            <h3 class="font-bold text-yellow-800 mb-2">⚠️ 注意</h3>
+            <p class="text-gray-700">このQRコードは現場A専用です。現場Bや事務所では使用しないでください。</p>
+        </div>
+        
+        <!-- URL表示 -->
+        <div class="text-sm text-gray-500 mb-6">
+            <p id="url-display" class="font-mono bg-gray-100 p-2 rounded"></p>
+        </div>
+        
+        <!-- 印刷ボタン -->
+        <button onclick="window.print()" class="no-print bg-orange-600 text-white px-6 py-3 rounded-lg font-bold hover:bg-orange-700 transition">
+            🖨️ 印刷する
+        </button>
+    </div>
+    
+    <script>
+        // 現在のURLを取得
+        const baseUrl = window.location.origin;
+        const qrUrl = `${baseUrl}/?source=qr&location=site-a`;
+        
+        // QRコード生成
+        QRCode.toCanvas(document.getElementById('qrcode'), qrUrl, {
+            width: 300,
+            margin: 2,
+            color: {
+                dark: '#000000',
+                light: '#FFFFFF'
+            }
+        }, function (error) {
+            if (error) console.error(error);
+            console.log('QR code generated successfully!');
+        });
+        
+        // URL表示
+        document.getElementById('url-display').textContent = qrUrl;
+    </script>
+</body>
+</html>
