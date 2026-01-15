@@ -104,10 +104,17 @@ class EmployeeApp {
             // 早朝業務チェックボックスの状態を取得
             const isEarlyWork = document.getElementById('isEarlyWork')?.checked || false;
             
+            // URLパラメータからログイン情報を取得
+            const urlParams = new URLSearchParams(window.location.search);
+            const loginSource = urlParams.get('source') || 'bookmark'; // 'qr' or 'bookmark'
+            const loginLocation = urlParams.get('location') || 'unknown'; // 'office', 'site-a', etc.
+            
             const response = await axios.post('/api/attendance/clock-in', {
                 employee_id: this.user.id,
                 location: 'モバイル',
-                is_early_work: isEarlyWork
+                is_early_work: isEarlyWork,
+                login_source: loginSource,
+                login_location: loginLocation
             }, {
                 headers: { Authorization: `Bearer ${this.sessionToken}` }
             });

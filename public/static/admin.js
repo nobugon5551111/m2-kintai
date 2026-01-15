@@ -579,6 +579,7 @@ class AdminApp {
                                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">休憩</th>
                                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">勤務時間</th>
                                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">残業</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ログイン</th>
                                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">操作</th>
                             </tr>
                         </thead>
@@ -588,7 +589,7 @@ class AdminApp {
         if (records.length === 0) {
             html += `
                 <tr>
-                    <td colspan="8" class="px-6 py-4 text-center text-gray-500">記録がありません</td>
+                    <td colspan="9" class="px-6 py-4 text-center text-gray-500">記録がありません</td>
                 </tr>
             `;
         } else {
@@ -615,6 +616,28 @@ class AdminApp {
                     return parts ? `${parts[0]}:${parts[1]}` : '-';
                 })() : '-';
                 
+                // ログイン情報の表示
+                const loginSource = record.login_source || 'unknown';
+                const loginLocation = record.login_location || 'unknown';
+                let loginBadge = '';
+                
+                if (loginSource === 'qr') {
+                    loginBadge = `<span class="px-2 py-1 text-xs font-medium bg-green-100 text-green-800 rounded">QR</span>`;
+                } else if (loginSource === 'bookmark') {
+                    loginBadge = `<span class="px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800 rounded">ブックマーク</span>`;
+                } else {
+                    loginBadge = `<span class="px-2 py-1 text-xs font-medium bg-gray-100 text-gray-800 rounded">不明</span>`;
+                }
+                
+                let locationText = '';
+                if (loginLocation === 'office') {
+                    locationText = '事務所';
+                } else if (loginLocation.startsWith('site-')) {
+                    locationText = `現場${loginLocation.split('-')[1].toUpperCase()}`;
+                } else if (loginLocation !== 'unknown') {
+                    locationText = loginLocation;
+                }
+                
                 html += `
                     <tr>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.date}</td>
@@ -624,6 +647,12 @@ class AdminApp {
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${breakHours}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${workHours}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${overtimeHours}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm">
+                            <div class="flex flex-col space-y-1">
+                                ${loginBadge}
+                                ${locationText ? `<span class="text-xs text-gray-600">${locationText}</span>` : ''}
+                            </div>
+                        </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                             <div class="flex space-x-2">
                                 <button onclick="adminApp.editRecord(${record.id})" 

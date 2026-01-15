@@ -596,10 +596,17 @@ app.delete('/api/employees/:id', async (c) => {
 // 出勤打刻（連続勤務制限チェック付き）
 app.post('/api/attendance/clock-in', async (c) => {
   try {
-    const { employee_id, location, is_holiday_work, is_early_work, client_time } = await c.req.json()
+    const { employee_id, location, is_holiday_work, is_early_work, client_time, login_source, login_location } = await c.req.json()
     // クライアント時間を使用、フォールバックでサーバー時間
     const now = client_time || getJSTNow()
     const today = now.split('T')[0]
+    
+    // IPアドレスを取得（Cloudflare Workers）
+    const clientIP = c.req.header('CF-Connecting-IP') || c.req.header('X-Real-IP') || 'unknown'
+    
+    // ログイン情報（デフォルト値）
+    const source = login_source || 'unknown'
+    const loginLoc = login_location || 'unknown'
     
     // 従業員情報を取得（所定始業時刻を含む）
     const employee = await c.env.DB.prepare(
@@ -635,9 +642,9 @@ app.post('/api/attendance/clock-in', async (c) => {
         // 警告は出すが出勤は許可
         await c.env.DB.prepare(
           `INSERT OR REPLACE INTO attendance_records 
-           (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, updated_at) 
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
-        ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, now).run()
+           (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, login_source, login_location, client_ip, updated_at) 
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, source, loginLoc, clientIP, now).run()
         
         return c.json({ 
           message: '出勤打刻完了（警告：連続勤務4日目です。明日は休日を推奨します）',
@@ -653,9 +660,9 @@ app.post('/api/attendance/clock-in', async (c) => {
     // 出勤記録を挿入または更新
     await c.env.DB.prepare(
       `INSERT OR REPLACE INTO attendance_records 
-       (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, updated_at) 
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, now).run()
+       (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, login_source, login_location, client_ip, updated_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, source, loginLoc, clientIP, now).run()
     
     return c.json({ 
       message: '出勤打刻完了', 
