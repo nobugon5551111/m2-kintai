@@ -57,8 +57,6 @@ class EmployeeApp {
         // 打刻ボタン
         document.getElementById('clockInBtn').addEventListener('click', () => this.handleClockIn());
         document.getElementById('clockOutBtn').addEventListener('click', () => this.handleClockOut());
-        document.getElementById('breakStartBtn').addEventListener('click', () => this.handleBreakStart());
-        document.getElementById('breakEndBtn').addEventListener('click', () => this.handleBreakEnd());
         
         // ログアウト
         document.getElementById('logoutBtn').addEventListener('click', () => this.logout());
@@ -152,14 +150,30 @@ class EmployeeApp {
     
     async handleClockOut() {
         try {
+            // 休憩時間の入力を促す
+            const breakMinutesInput = prompt('休憩時間を入力してください（分）:', '60');
+            
+            if (breakMinutesInput === null) {
+                // キャンセルされた場合
+                return;
+            }
+            
+            const breakMinutes = parseInt(breakMinutesInput, 10);
+            
+            if (isNaN(breakMinutes) || breakMinutes < 0) {
+                this.showMessage('休憩時間は0分以上の数値で入力してください', 'error');
+                return;
+            }
+            
             const response = await axios.post('/api/attendance/clock-out', {
                 employee_id: this.user.id,
-                location: 'モバイル'
+                location: 'モバイル',
+                break_minutes: breakMinutes
             }, {
                 headers: { Authorization: `Bearer ${this.sessionToken}` }
             });
             
-            this.showMessage('退勤打刻が完了しました', 'success');
+            this.showMessage(`退勤打刻が完了しました（休憩時間: ${breakMinutes}分）`, 'success');
             
             // 今日の勤怠を更新
             await this.loadTodayAttendance();

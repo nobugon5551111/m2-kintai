@@ -716,10 +716,23 @@ app.post('/api/attendance/clock-in', async (c) => {
   }
 })
 
-// 退勤打刻（残業・deep夜勤務時間計算付き）
+// 退勤打刻（残業・深夜勤務時間計算付き）
 app.post('/api/attendance/clock-out', async (c) => {
   try {
-    const { employee_id, client_time } = await c.req.json()
+    const { employee_id, client_time, break_minutes } = await c.req.json()
+    
+    // 休憩時間のバリデーション
+    if (break_minutes === undefined || break_minutes === null) {
+      return c.json({ 
+        error: '休憩時間を入力してください',
+        require_break_input: true 
+      }, 400)
+    }
+    
+    if (break_minutes < 0) {
+      return c.json({ error: '休憩時間は0分以上で入力してください' }, 400)
+    }
+    
     // クライアント時間を使用、フォールバックでサーバー時間
     const now = client_time || getJSTNow()
     const today = now.split('T')[0]
@@ -747,20 +760,21 @@ app.post('/api/attendance/clock-out', async (c) => {
       return c.json({ error: '既に退勤打刻済みです' }, 400)
     }
     
-    // 残業時間と深夜勤務時間を計算
-    const overtimeMinutes = calculateOvertimeMinutes(existing.clock_in_time, now, existing.break_minutes || 0)
+    // 残業時間と深夜勤務時間を計算（入力された休憩時間を使用）
+    const overtimeMinutes = calculateOvertimeMinutes(existing.clock_in_time, now, break_minutes)
     const nightShiftMinutes = calculateNightShiftMinutes(existing.clock_in_time, now)
     
-    // 退勤記録を更新
+    // 退勤記録を更新（break_minutesも更新）
     await c.env.DB.prepare(
       `UPDATE attendance_records 
-       SET clock_out_time = ?, overtime_minutes = ?, night_shift_minutes = ?, updated_at = ? 
+       SET clock_out_time = ?, break_minutes = ?, overtime_minutes = ?, night_shift_minutes = ?, updated_at = ? 
        WHERE id = ?`
-    ).bind(now, overtimeMinutes, nightShiftMinutes, now, existing.id).run()
+    ).bind(now, break_minutes, overtimeMinutes, nightShiftMinutes, now, existing.id).run()
     
     return c.json({ 
       message: '退勤打刻完了', 
       clock_out_time: now,
+      break_minutes: break_minutes,
       overtime_minutes: overtimeMinutes,
       night_shift_minutes: nightShiftMinutes
     })
@@ -1985,6 +1999,17 @@ app.get('/employee', (c) => {
                             </label>
                         </div>
                         
+                        <!-- 休憩時間の説明 -->
+                        <div class="mb-4 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
+                            <div class="flex items-start">
+                                <i class="fas fa-info-circle text-yellow-600 mr-2 mt-1"></i>
+                                <div class="text-sm text-gray-700">
+                                    <div class="font-medium mb-1">休憩時間について</div>
+                                    <div>退勤ボタンを押すと休憩時間の入力が求められます。休憩時間を入力してから退勤してください。</div>
+                                </div>
+                            </div>
+                        </div>
+                        
                         <div class="grid grid-cols-2 gap-4">
                             <button id="clockInBtn" class="bg-blue-600 text-white py-4 px-4 rounded-lg hover:bg-blue-700 transition-colors">
                                 <i class="fas fa-sign-in-alt text-2xl mb-2"></i>
@@ -1993,14 +2018,7 @@ app.get('/employee', (c) => {
                             <button id="clockOutBtn" class="bg-red-600 text-white py-4 px-4 rounded-lg hover:bg-red-700 transition-colors">
                                 <i class="fas fa-sign-out-alt text-2xl mb-2"></i>
                                 <div class="font-medium">退勤</div>
-                            </button>
-                            <button id="breakStartBtn" class="bg-yellow-600 text-white py-4 px-4 rounded-lg hover:bg-yellow-700 transition-colors">
-                                <i class="fas fa-coffee text-2xl mb-2"></i>
-                                <div class="font-medium">休憩開始</div>
-                            </button>
-                            <button id="breakEndBtn" class="bg-green-600 text-white py-4 px-4 rounded-lg hover:bg-green-700 transition-colors">
-                                <i class="fas fa-play text-2xl mb-2"></i>
-                                <div class="font-medium">休憩終了</div>
+                                <div class="text-xs mt-1">※休憩時間を入力</div>
                             </button>
                         </div>
                         
