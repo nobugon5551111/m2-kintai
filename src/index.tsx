@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { serveStatic } from 'hono/cloudflare-workers'
+import { getCookie } from 'hono/cookie'
 // import { renderer } from './renderer' // JSXを使わないので削除
 
 type Bindings = {
@@ -86,7 +87,7 @@ function generateSessionToken(): string {
 async function validateSession(c: any, requiredRole?: 'admin' | 'employee') {
   const sessionToken = c.req.header('Authorization')?.replace('Bearer ', '') || 
                       c.req.query('session') ||
-                      c.req.cookie('session_token')
+                      getCookie(c, 'session_token')
   
   if (!sessionToken) {
     return null
@@ -766,20 +767,22 @@ app.post('/api/attendance/clock-out', async (c) => {
     }
     
     // 残業時間と深夜勤務時間を計算（入力された休憩時間を使用）
+    const workMinutes = calculateWorkMinutes(existing.clock_in_time, now, break_minutes)
     const overtimeMinutes = calculateOvertimeMinutes(existing.clock_in_time, now, break_minutes)
     const nightShiftMinutes = calculateNightShiftMinutes(existing.clock_in_time, now)
     
-    // 退勤記録を更新（break_minutesも更新）
+    // 退勤記録を更新（break_minutes、work_minutes、overtime_minutesも更新）
     await c.env.DB.prepare(
       `UPDATE attendance_records 
-       SET clock_out_time = ?, break_minutes = ?, overtime_minutes = ?, night_shift_minutes = ?, updated_at = ? 
+       SET clock_out_time = ?, break_minutes = ?, work_minutes = ?, overtime_minutes = ?, night_shift_minutes = ?, updated_at = ? 
        WHERE id = ?`
-    ).bind(now, break_minutes, overtimeMinutes, nightShiftMinutes, now, existing.id).run()
+    ).bind(now, break_minutes, workMinutes, overtimeMinutes, nightShiftMinutes, now, existing.id).run()
     
     return c.json({ 
       message: '退勤打刻完了', 
       clock_out_time: now,
       break_minutes: break_minutes,
+      work_minutes: workMinutes,
       overtime_minutes: overtimeMinutes,
       night_shift_minutes: nightShiftMinutes
     })
@@ -833,7 +836,7 @@ app.post('/api/attendance/break-end', async (c) => {
     // 休憩時間を計算
     const breakStart = new Date(existing.break_start_time)
     const breakEnd = new Date(now)
-    const breakMinutes = Math.floor((breakEnd.getTime() - breakStart.getTime()) / (1000 * 60))
+    const breakMinutes = Math.ceil((breakEnd.getTime() - breakStart.getTime()) / (1000 * 60))
     
     await c.env.DB.prepare(
       'UPDATE attendance_records SET break_end_time = ?, break_minutes = ?, updated_at = ? WHERE id = ?'
@@ -1111,7 +1114,7 @@ app.get('/api/attendance', async (c) => {
       if (record.clock_in_time && record.clock_out_time) {
         const clockInTime = new Date(record.clock_in_time)
         const clockOutTime = new Date(record.clock_out_time)
-        const totalMinutes = Math.floor((clockOutTime.getTime() - clockInTime.getTime()) / (1000 * 60))
+        const totalMinutes = Math.ceil((clockOutTime.getTime() - clockInTime.getTime()) / (1000 * 60))
         workMinutes = Math.max(0, totalMinutes - (record.break_minutes || 0))
         overtimeMinutes = Math.max(0, workMinutes - 480) // 8時間を超えた分
       }
@@ -2839,7 +2842,7 @@ function calculateMonthlySummary(attendanceRecords) {
           // ISO形式の場合：直接Date型で計算
           const clockIn = new Date(record.clock_in_time)
           const clockOut = new Date(record.clock_out_time)
-          workMinutes = Math.round((clockOut - clockIn) / (1000 * 60)) - (record.break_minutes || 0)
+          workMinutes = Math.ceil((clockOut - clockIn) / (1000 * 60)) - (record.break_minutes || 0)
         } else {
           // ローカル日時形式の場合：既存ロジック使用
           workMinutes = calculateWorkMinutes(
