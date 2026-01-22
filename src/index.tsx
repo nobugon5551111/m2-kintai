@@ -1812,13 +1812,13 @@ app.get('/', (c) => {
             // URLパラメータを取得してlocalStorageに保存
             const urlParams = new URLSearchParams(window.location.search);
             const source = urlParams.get('source');
-            const location = urlParams.get('location');
+            const loginLocation = urlParams.get('location');
             
             if (source) {
                 localStorage.setItem('login_source', source);
             }
-            if (location) {
-                localStorage.setItem('login_location', location);
+            if (loginLocation) {
+                localStorage.setItem('login_location', loginLocation);
             }
             
             document.getElementById('loginForm').addEventListener('submit', async (e) => {
