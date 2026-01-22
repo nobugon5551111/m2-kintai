@@ -712,7 +712,12 @@ app.post('/api/attendance/clock-in', async (c) => {
     })
   } catch (error) {
     console.error('Clock in error:', error)
-    return c.json({ error: '出勤打刻に失敗しました' }, 500)
+    const errorMessage = error instanceof Error ? error.message : '出勤打刻に失敗しました'
+    return c.json({ 
+      error: '出勤打刻に失敗しました',
+      details: errorMessage,
+      debug: error instanceof Error ? error.stack : String(error)
+    }, 500)
   }
 })
 
