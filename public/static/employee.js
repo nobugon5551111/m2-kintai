@@ -122,8 +122,14 @@ class EmployeeApp {
             localStorage.removeItem('login_source');
             localStorage.removeItem('login_location');
             
-            // 丸め処理の通知
-            if (response.data.rounded) {
+            // 遅刻判定
+            if (response.data.is_late) {
+                this.showMessage(
+                    `⚠️ 遅刻しています（${response.data.late_minutes}分遅刻）\n出勤時刻: ${response.data.actual_clock_in_time.substring(11, 16)}`, 
+                    'warning'
+                );
+            } else if (response.data.rounded) {
+                // 丸め処理の通知
                 this.showMessage(
                     `出勤打刻が完了しました\n実打刻: ${response.data.actual_clock_in_time.substring(11, 16)}\n記録時刻: ${response.data.clock_in_time.substring(11, 16)}（始業時刻に丸め）`, 
                     'info'

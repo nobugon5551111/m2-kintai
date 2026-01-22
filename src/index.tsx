@@ -621,6 +621,32 @@ app.post('/api/attendance/clock-in', async (c) => {
     const standardStartTime = employee.standard_start_time || '09:00'
     const roundedClockIn = roundToStandardStartTime(now, standardStartTime, is_early_work || false)
     
+    // 遅刻判定（早朝業務フラグがOFFで、実際の出勤時刻が定時を超えている場合）
+    let isLate = false
+    let lateMinutes = 0
+    
+    if (!is_early_work) {
+      // nowの形式: "2026-01-22T09:15:00+09:00" または "2026-01-22T09:15:00"
+      // 時刻部分を抽出（HH:MM）- タイムゾーン記号の前まで
+      const timeMatch = now.match(/T(\d{2}):(\d{2})/)
+      if (timeMatch) {
+        const actualHour = parseInt(timeMatch[1])
+        const actualMinute = parseInt(timeMatch[2])
+        
+        // 定時を解析
+        const [standardHour, standardMinute] = standardStartTime.split(':').map(Number)
+        
+        // 分単位で比較
+        const actualMinutes = actualHour * 60 + actualMinute
+        const standardMinutes = standardHour * 60 + standardMinute
+        
+        if (actualMinutes > standardMinutes) {
+          isLate = true
+          lateMinutes = actualMinutes - standardMinutes
+        }
+      }
+    }
+    
     // 既存の記録をチェック
     const existing = await c.env.DB.prepare(
       'SELECT * FROM attendance_records WHERE employee_id = ? AND date = ?'
@@ -642,17 +668,19 @@ app.post('/api/attendance/clock-in', async (c) => {
         // 警告は出すが出勤は許可
         await c.env.DB.prepare(
           `INSERT OR REPLACE INTO attendance_records 
-           (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, login_source, login_location, client_ip, updated_at) 
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, source, loginLoc, clientIP, now).run()
+           (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, is_late, late_minutes, login_source, login_location, client_ip, updated_at) 
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, isLate ? 1 : 0, lateMinutes, source, loginLoc, clientIP, now).run()
         
         return c.json({ 
-          message: '出勤打刻完了（警告：連続勤務4日目です。明日は休日を推奨します）',
+          message: isLate ? `遅刻しています（${lateMinutes}分遅刻）。連続勤務4日目です。明日は休日を推奨します。` : '出勤打刻完了（警告：連続勤務4日目です。明日は休日を推奨します）',
           clock_in_time: roundedClockIn,
           actual_clock_in_time: now,
           rounded: roundedClockIn !== now,
           warning: '連続勤務4日目です',
-          consecutive_days: consecutiveDays 
+          consecutive_days: consecutiveDays,
+          is_late: isLate,
+          late_minutes: lateMinutes
         })
       }
     }
@@ -660,15 +688,17 @@ app.post('/api/attendance/clock-in', async (c) => {
     // 出勤記録を挿入または更新
     await c.env.DB.prepare(
       `INSERT OR REPLACE INTO attendance_records 
-       (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, login_source, login_location, client_ip, updated_at) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, source, loginLoc, clientIP, now).run()
+       (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, is_late, late_minutes, login_source, login_location, client_ip, updated_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, isLate ? 1 : 0, lateMinutes, source, loginLoc, clientIP, now).run()
     
     return c.json({ 
-      message: '出勤打刻完了', 
+      message: isLate ? `遅刻しています（${lateMinutes}分遅刻）` : '出勤打刻完了', 
       clock_in_time: roundedClockIn,
       actual_clock_in_time: now,
-      rounded: roundedClockIn !== now
+      rounded: roundedClockIn !== now,
+      is_late: isLate,
+      late_minutes: lateMinutes
     })
   } catch (error) {
     console.error('Clock in error:', error)
@@ -1059,7 +1089,9 @@ app.get('/api/attendance', async (c) => {
         notes: record.notes || '',
         login_source: record.login_source || 'unknown',
         login_location: record.login_location || 'unknown',
-        client_ip: record.client_ip || null
+        client_ip: record.client_ip || null,
+        is_late: record.is_late || 0,
+        late_minutes: record.late_minutes || 0
       }
     })
     

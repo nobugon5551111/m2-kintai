@@ -638,11 +638,16 @@ class AdminApp {
                     locationText = loginLocation;
                 }
                 
+                // 遅刻バッジ
+                const lateBadge = record.is_late ? `<span class="px-2 py-1 text-xs font-medium bg-red-100 text-red-800 rounded ml-2">遅刻 ${record.late_minutes}分</span>` : '';
+                
                 html += `
                     <tr>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.date}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${record.employee_name}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${startTime}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                            ${startTime}${lateBadge}
+                        </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${endTime}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${breakHours}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${workHours}</td>
