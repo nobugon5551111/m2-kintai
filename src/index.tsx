@@ -671,32 +671,15 @@ app.post('/api/attendance/clock-in', async (c) => {
       return c.json({ error: '既に出勤打刻済みです' }, 400)
     }
     
-    // 連続勤務制限チェック（休日出勤でない場合）
+    // 連続勤務チェック（休日出勤でない場合）
+    let warningMessage = ''
+    let consecutiveDays = 0
     if (!is_holiday_work) {
-      const consecutiveDays = await checkConsecutiveWorkDays(c.env.DB, employee_id, today)
+      consecutiveDays = await checkConsecutiveWorkDays(c.env.DB, employee_id, today)
       if (consecutiveDays >= 5) {
-        return c.json({ 
-          error: '連続勤務5日制限に達しています。休日を取得してください。',
-          consecutive_days: consecutiveDays 
-        }, 400)
+        warningMessage = `⚠️ 連続勤務${consecutiveDays}日目です。休日取得を検討してください。`
       } else if (consecutiveDays === 4) {
-        // 警告は出すが出勤は許可
-        await c.env.DB.prepare(
-          `INSERT OR REPLACE INTO attendance_records 
-           (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, is_flexible_work, is_late, late_minutes, login_source, login_location, client_ip, updated_at) 
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, is_flexible_work || false, isLate ? 1 : 0, lateMinutes, source, loginLoc, clientIP, now).run()
-        
-        return c.json({ 
-          message: isLate ? `遅刻しています（${lateMinutes}分遅刻）。連続勤務4日目です。明日は休日を推奨します。` : '出勤打刻完了（警告：連続勤務4日目です。明日は休日を推奨します）',
-          clock_in_time: roundedClockIn,
-          actual_clock_in_time: now,
-          rounded: roundedClockIn !== now,
-          warning: '連続勤務4日目です',
-          consecutive_days: consecutiveDays,
-          is_late: isLate,
-          late_minutes: lateMinutes
-        })
+        warningMessage = '⚠️ 連続勤務4日目です。明日は休日を推奨します。'
       }
     }
     
@@ -707,13 +690,25 @@ app.post('/api/attendance/clock-in', async (c) => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, is_flexible_work || false, isLate ? 1 : 0, lateMinutes, source, loginLoc, clientIP, now).run()
     
+    // メッセージの組み立て
+    let message = '出勤打刻完了'
+    if (isLate && warningMessage) {
+      message = `遅刻しています（${lateMinutes}分遅刻）\n${warningMessage}`
+    } else if (isLate) {
+      message = `遅刻しています（${lateMinutes}分遅刻）`
+    } else if (warningMessage) {
+      message = `出勤打刻完了\n${warningMessage}`
+    }
+    
     return c.json({ 
-      message: isLate ? `遅刻しています（${lateMinutes}分遅刻）` : '出勤打刻完了', 
+      message, 
       clock_in_time: roundedClockIn,
       actual_clock_in_time: now,
       rounded: roundedClockIn !== now,
       is_late: isLate,
-      late_minutes: lateMinutes
+      late_minutes: lateMinutes,
+      warning: warningMessage || undefined,
+      consecutive_days: consecutiveDays > 0 ? consecutiveDays : undefined
     })
   } catch (error) {
     console.error('Clock in error:', error)
