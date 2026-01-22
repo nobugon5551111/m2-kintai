@@ -641,12 +641,18 @@ class AdminApp {
                 // 遅刻バッジ
                 const lateBadge = record.is_late ? `<span class="px-2 py-1 text-xs font-medium bg-red-100 text-red-800 rounded ml-2">遅刻 ${record.late_minutes}分</span>` : '';
                 
+                // フレックス勤務バッジ
+                const flexibleBadge = record.is_flexible_work ? `<span class="px-2 py-1 text-xs font-medium bg-purple-100 text-purple-800 rounded ml-2"><i class="fas fa-clock mr-1"></i>フレックス</span>` : '';
+                
+                // 早朝業務バッジ
+                const earlyWorkBadge = record.is_early_work ? `<span class="px-2 py-1 text-xs font-medium bg-orange-100 text-orange-800 rounded ml-2"><i class="fas fa-sun mr-1"></i>早朝</span>` : '';
+                
                 html += `
                     <tr>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.date}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${record.employee_name}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                            ${startTime}${lateBadge}
+                            ${startTime}${lateBadge}${flexibleBadge}${earlyWorkBadge}
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${endTime}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${breakHours}</td>

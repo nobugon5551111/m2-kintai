@@ -101,8 +101,9 @@ class EmployeeApp {
     
     async handleClockIn() {
         try {
-            // 早朝業務チェックボックスの状態を取得
+            // 早朝業務・フレックス勤務チェックボックスの状態を取得
             const isEarlyWork = document.getElementById('isEarlyWork')?.checked || false;
+            const isFlexibleWork = document.getElementById('isFlexibleWork')?.checked || false;
             
             // localStorageからログイン情報を取得
             const loginSource = localStorage.getItem('login_source') || 'bookmark'; // 'qr' or 'bookmark'
@@ -112,6 +113,7 @@ class EmployeeApp {
                 employee_id: this.user.id,
                 location: 'モバイル',
                 is_early_work: isEarlyWork,
+                is_flexible_work: isFlexibleWork,
                 login_source: loginSource,
                 login_location: loginLocation
             }, {

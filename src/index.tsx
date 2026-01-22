@@ -237,11 +237,26 @@ function roundToStandardStartTime(clockInTime: string, standardStartTime: string
 
 // 勤務時間を計算する関数
 function calculateWorkMinutes(startTime: string, endTime: string, breakMinutes: number = 0): number {
+  // ISO形式の日時文字列の場合（日付跨ぎ対応）
+  if (startTime.includes('T') && endTime.includes('T')) {
+    const startDate = new Date(startTime)
+    const endDate = new Date(endTime)
+    const totalMinutes = Math.floor((endDate.getTime() - startDate.getTime()) / (1000 * 60))
+    const workMinutes = Math.max(0, totalMinutes - breakMinutes)
+    return workMinutes
+  }
+  
+  // HH:MM形式の場合（日付跨ぎなし）
   const [startHour, startMin] = startTime.split(':').map(Number)
   const [endHour, endMin] = endTime.split(':').map(Number)
   
-  const startTotalMin = startHour * 60 + startMin
-  const endTotalMin = endHour * 60 + endMin
+  let startTotalMin = startHour * 60 + startMin
+  let endTotalMin = endHour * 60 + endMin
+  
+  // 日付跨ぎの判定（退勤時刻が出勤時刻より小さい場合）
+  if (endTotalMin < startTotalMin) {
+    endTotalMin += 24 * 60  // 24時間分を加算
+  }
   
   const workMinutes = Math.max(0, endTotalMin - startTotalMin - breakMinutes)
   return workMinutes
@@ -596,7 +611,7 @@ app.delete('/api/employees/:id', async (c) => {
 // 出勤打刻（連続勤務制限チェック付き）
 app.post('/api/attendance/clock-in', async (c) => {
   try {
-    const { employee_id, location, is_holiday_work, is_early_work, client_time, login_source, login_location } = await c.req.json()
+    const { employee_id, location, is_holiday_work, is_early_work, is_flexible_work, client_time, login_source, login_location } = await c.req.json()
     // クライアント時間を使用、フォールバックでサーバー時間
     const now = client_time || getJSTNow()
     const today = now.split('T')[0]
@@ -621,11 +636,11 @@ app.post('/api/attendance/clock-in', async (c) => {
     const standardStartTime = employee.standard_start_time || '09:00'
     const roundedClockIn = roundToStandardStartTime(now, standardStartTime, is_early_work || false)
     
-    // 遅刻判定（早朝業務フラグがOFFで、実際の出勤時刻が定時を超えている場合）
+    // 遅刻判定（早朝業務でもフレックス勤務でもない場合のみ）
     let isLate = false
     let lateMinutes = 0
     
-    if (!is_early_work) {
+    if (!is_early_work && !is_flexible_work) {
       // nowの形式: "2026-01-22T09:15:00+09:00" または "2026-01-22T09:15:00"
       // 時刻部分を抽出（HH:MM）- タイムゾーン記号の前まで
       const timeMatch = now.match(/T(\d{2}):(\d{2})/)
@@ -668,9 +683,9 @@ app.post('/api/attendance/clock-in', async (c) => {
         // 警告は出すが出勤は許可
         await c.env.DB.prepare(
           `INSERT OR REPLACE INTO attendance_records 
-           (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, is_late, late_minutes, login_source, login_location, client_ip, updated_at) 
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, isLate ? 1 : 0, lateMinutes, source, loginLoc, clientIP, now).run()
+           (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, is_flexible_work, is_late, late_minutes, login_source, login_location, client_ip, updated_at) 
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, is_flexible_work || false, isLate ? 1 : 0, lateMinutes, source, loginLoc, clientIP, now).run()
         
         return c.json({ 
           message: isLate ? `遅刻しています（${lateMinutes}分遅刻）。連続勤務4日目です。明日は休日を推奨します。` : '出勤打刻完了（警告：連続勤務4日目です。明日は休日を推奨します）',
@@ -688,9 +703,9 @@ app.post('/api/attendance/clock-in', async (c) => {
     // 出勤記録を挿入または更新
     await c.env.DB.prepare(
       `INSERT OR REPLACE INTO attendance_records 
-       (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, is_late, late_minutes, login_source, login_location, client_ip, updated_at) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, isLate ? 1 : 0, lateMinutes, source, loginLoc, clientIP, now).run()
+       (employee_id, date, clock_in_time, location, is_holiday_work, is_early_work, is_flexible_work, is_late, late_minutes, login_source, login_location, client_ip, updated_at) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(employee_id, today, roundedClockIn, location, is_holiday_work || false, is_early_work || false, is_flexible_work || false, isLate ? 1 : 0, lateMinutes, source, loginLoc, clientIP, now).run()
     
     return c.json({ 
       message: isLate ? `遅刻しています（${lateMinutes}分遅刻）` : '出勤打刻完了', 
@@ -714,10 +729,20 @@ app.post('/api/attendance/clock-out', async (c) => {
     const now = client_time || getJSTNow()
     const today = now.split('T')[0]
     
-    // 既存の記録をチェック
-    const existing = await c.env.DB.prepare(
-      'SELECT * FROM attendance_records WHERE employee_id = ? AND date = ?'
+    // 既存の記録をチェック（今日または昨日の出勤記録を探す）
+    // 日付跨ぎ対応: 退勤時刻が翌日になる場合、出勤日は前日
+    const yesterday = new Date(new Date(today).getTime() - 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+    
+    let existing = await c.env.DB.prepare(
+      'SELECT * FROM attendance_records WHERE employee_id = ? AND date = ? AND clock_in_time IS NOT NULL AND clock_out_time IS NULL'
     ).bind(employee_id, today).first()
+    
+    // 今日の記録がなければ昨日の記録を確認（日付跨ぎの場合）
+    if (!existing) {
+      existing = await c.env.DB.prepare(
+        'SELECT * FROM attendance_records WHERE employee_id = ? AND date = ? AND clock_in_time IS NOT NULL AND clock_out_time IS NULL'
+      ).bind(employee_id, yesterday).first()
+    }
     
     if (!existing || !existing.clock_in_time) {
       return c.json({ error: '出勤打刻が見つかりません' }, 400)
@@ -1945,6 +1970,21 @@ app.get('/employee', (c) => {
                                     </div>
                                     <div class="text-xs text-gray-600 mt-1">
                                         始業時刻より前から業務を開始する場合はチェック
+                                    </div>
+                                </div>
+                            </label>
+                        </div>
+                        
+                        <!-- フレックス勤務チェックボックス -->
+                        <div class="mb-4 p-3 bg-purple-50 border border-purple-200 rounded-lg">
+                            <label class="flex items-center cursor-pointer">
+                                <input type="checkbox" id="isFlexibleWork" class="w-5 h-5 text-purple-600 border-gray-300 rounded focus:ring-purple-500 mr-3">
+                                <div>
+                                    <div class="font-medium text-gray-800">
+                                        <i class="fas fa-clock text-purple-500 mr-2"></i>フレックス勤務
+                                    </div>
+                                    <div class="text-xs text-gray-600 mt-1">
+                                        午後出勤・夜勤など定時以外の勤務の場合はチェック（遅刻判定なし）
                                     </div>
                                 </div>
                             </label>
