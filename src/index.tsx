@@ -241,7 +241,7 @@ function calculateWorkMinutes(startTime: string, endTime: string, breakMinutes: 
   if (startTime.includes('T') && endTime.includes('T')) {
     const startDate = new Date(startTime)
     const endDate = new Date(endTime)
-    const totalMinutes = Math.floor((endDate.getTime() - startDate.getTime()) / (1000 * 60))
+    const totalMinutes = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60))
     const workMinutes = Math.max(0, totalMinutes - breakMinutes)
     return workMinutes
   }
