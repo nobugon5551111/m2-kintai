@@ -33,6 +33,7 @@ class EmployeeApp {
             // 勤怠履歴を表示
             await this.loadTodayAttendance();
             await this.loadMonthlyHistory();
+            await this.loadMandatoryLeaveNotification(); // 強制取得通知を表示
             
         } catch (error) {
             console.error('認証エラー:', error);
@@ -504,6 +505,72 @@ class EmployeeApp {
             localStorage.removeItem('user');
             window.location.href = '/';
         }
+    }
+    
+    // 強制取得通知を読み込む
+    async loadMandatoryLeaveNotification() {
+        try {
+            const response = await axios.get(`/api/paid-leaves/mandatory/${this.user.employee_id}`, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            const mandatoryLeaves = response.data.mandatory_leaves || [];
+            
+            if (mandatoryLeaves.length > 0) {
+                this.displayMandatoryLeaveNotification(mandatoryLeaves);
+            }
+        } catch (error) {
+            console.error('強制取得通知の読み込みエラー:', error);
+        }
+    }
+    
+    // 強制取得通知を表示
+    displayMandatoryLeaveNotification(mandatoryLeaves) {
+        // clockSectionの最初に通知を挿入
+        const clockSection = document.getElementById('clockSection');
+        if (!clockSection) return;
+        
+        const notificationHtml = `
+            <div class="mb-4 p-4 bg-red-50 border-2 border-red-300 rounded-lg">
+                <div class="flex items-start">
+                    <div class="flex-shrink-0">
+                        <i class="fas fa-exclamation-triangle text-red-600 text-2xl"></i>
+                    </div>
+                    <div class="ml-3 flex-1">
+                        <h3 class="text-lg font-bold text-red-800 mb-2">
+                            <i class="fas fa-calendar-times mr-2"></i>
+                            有給休暇の強制取得が設定されています
+                        </h3>
+                        <p class="text-sm text-red-700 mb-3">
+                            管理者により以下の日付が有給休暇として指定されました。これらの日は出勤できません。
+                        </p>
+                        <div class="space-y-2">
+                            ${mandatoryLeaves.map(leave => `
+                                <div class="bg-white p-3 rounded border border-red-200">
+                                    <div class="flex items-center justify-between">
+                                        <div>
+                                            <div class="font-bold text-gray-800">
+                                                <i class="fas fa-calendar-day mr-2"></i>
+                                                ${leave.leave_date}
+                                            </div>
+                                            <div class="text-sm text-gray-600 mt-1">
+                                                理由: ${leave.mandatory_reason || '年5日取得義務達成のため'}
+                                            </div>
+                                        </div>
+                                        <span class="px-3 py-1 bg-red-100 text-red-800 text-xs font-bold rounded-full">
+                                            強制取得
+                                        </span>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+        
+        // clockSectionの最初に挿入
+        clockSection.insertAdjacentHTML('afterbegin', notificationHtml);
     }
     
     showMessage(message, type = 'info') {

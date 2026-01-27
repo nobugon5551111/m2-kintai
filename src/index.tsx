@@ -1077,6 +1077,219 @@ app.post('/api/paid-leaves/approve', async (c) => {
   }
 })
 
+// ===== 有給休暇管理API（強制取得機能） =====
+
+// 有給取得状況確認API（全従業員）
+app.get('/api/paid-leaves/status/:year', async (c) => {
+  try {
+    const session = await validateSession(c, 'admin')
+    if (!session) {
+      return c.json({ error: '管理者権限が必要です' }, 403)
+    }
+
+    const year = parseInt(c.req.param('year'))
+    const startDate = `${year}-01-01`
+    const endDate = `${year}-12-31`
+    const now = new Date()
+    
+    // 全アクティブ従業員を取得
+    const { results: employees } = await c.env.DB.prepare(
+      `SELECT id, name, annual_paid_leave_days, paid_leave_grant_year 
+       FROM employees 
+       WHERE active = 1 
+       ORDER BY id`
+    ).all()
+    
+    // 各従業員の取得状況を計算
+    const statusList = []
+    
+    for (const employee of employees) {
+      // その年度の取得済み日数を計算
+      const { results: takenLeaves } = await c.env.DB.prepare(
+        `SELECT COUNT(*) as count 
+         FROM paid_leaves 
+         WHERE employee_id = ? 
+         AND leave_date >= ? 
+         AND leave_date <= ? 
+         AND approved = TRUE`
+      ).bind(employee.id, startDate, endDate).all()
+      
+      const usedDays = takenLeaves[0]?.count || 0
+      const grantDays = employee.annual_paid_leave_days || 10
+      const remainingDays = grantDays - usedDays
+      
+      // 年5日取得義務があるか（10日以上付与の場合）
+      const mandatoryRequired = grantDays >= 10
+      const mandatoryRequiredDays = mandatoryRequired ? 5 : 0
+      const daysToTake = Math.max(0, mandatoryRequiredDays - usedDays)
+      
+      // 期限までの日数
+      const deadline = new Date(`${year}-12-31`)
+      const daysUntilDeadline = Math.ceil((deadline.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+      
+      // 警告レベルを判定
+      let alertLevel = 'normal'
+      if (mandatoryRequired && usedDays < mandatoryRequiredDays) {
+        if (daysUntilDeadline <= 14) {
+          alertLevel = 'critical'  // 🔴 緊急: 2週間以内
+        } else if (daysUntilDeadline <= 30) {
+          alertLevel = 'warning'   // 🟠 警告: 1ヶ月以内
+        } else if (daysUntilDeadline <= 90) {
+          alertLevel = 'attention' // 🟡 注意: 3ヶ月以内
+        }
+      }
+      
+      statusList.push({
+        employee_id: employee.id,
+        employee_name: employee.name,
+        grant_date: startDate,
+        grant_days: grantDays,
+        used_days: usedDays,
+        remaining_days: remainingDays,
+        mandatory_required: mandatoryRequired,
+        mandatory_required_days: mandatoryRequiredDays,
+        days_to_take: daysToTake,
+        deadline: endDate,
+        days_until_deadline: daysUntilDeadline,
+        alert_level: alertLevel
+      })
+    }
+    
+    // 警告レベル別の集計
+    const summary = {
+      total: statusList.length,
+      critical: statusList.filter(s => s.alert_level === 'critical').length,
+      warning: statusList.filter(s => s.alert_level === 'warning').length,
+      attention: statusList.filter(s => s.alert_level === 'attention').length,
+      normal: statusList.filter(s => s.alert_level === 'normal').length
+    }
+    
+    return c.json({
+      year,
+      summary,
+      employees: statusList
+    })
+  } catch (error) {
+    console.error('Paid leave status error:', error)
+    return c.json({ error: '有給取得状況の取得に失敗しました' }, 500)
+  }
+})
+
+// 強制取得設定API
+app.post('/api/paid-leaves/assign-mandatory', async (c) => {
+  try {
+    const session = await validateSession(c, 'admin')
+    if (!session) {
+      return c.json({ error: '管理者権限が必要です' }, 403)
+    }
+
+    const { employee_id, leave_dates, mandatory_reason, assigned_by } = await c.req.json()
+    
+    if (!employee_id || !leave_dates || !Array.isArray(leave_dates) || leave_dates.length === 0) {
+      return c.json({ error: '従業員IDと取得日が必要です' }, 400)
+    }
+    
+    const now = getJSTNow()
+    const year = new Date(leave_dates[0]).getFullYear()
+    
+    // 従業員情報を取得
+    const employee = await c.env.DB.prepare(
+      'SELECT id, name, annual_paid_leave_days FROM employees WHERE id = ?'
+    ).bind(employee_id).first()
+    
+    if (!employee) {
+      return c.json({ error: '従業員が見つかりません' }, 404)
+    }
+    
+    // 各日付について強制取得を設定
+    const insertedDates = []
+    const skippedDates = []
+    
+    for (const leaveDate of leave_dates) {
+      // 既に申請がある日付はスキップ
+      const existing = await c.env.DB.prepare(
+        'SELECT id FROM paid_leaves WHERE employee_id = ? AND leave_date = ?'
+      ).bind(employee_id, leaveDate).first()
+      
+      if (existing) {
+        skippedDates.push(leaveDate)
+        continue
+      }
+      
+      // 強制取得として挿入
+      await c.env.DB.prepare(
+        `INSERT INTO paid_leaves 
+         (employee_id, leave_date, leave_type, reason, approved, approved_at, approved_by,
+          grant_date, grant_days, expiry_date, is_mandatory, mandatory_reason, assigned_by, created_at) 
+         VALUES (?, ?, 'paid_leave', ?, TRUE, ?, ?,
+                 ?, ?, ?, TRUE, ?, ?, ?)`
+      ).bind(
+        employee_id,
+        leaveDate,
+        mandatory_reason || '管理者による強制取得',
+        now,
+        assigned_by,
+        `${year}-01-01`,
+        employee.annual_paid_leave_days,
+        `${year + 1}-12-31`,
+        mandatory_reason || '年5日取得義務達成のため',
+        assigned_by,
+        now
+      ).run()
+      
+      insertedDates.push(leaveDate)
+    }
+    
+    return c.json({
+      message: '強制取得を設定しました',
+      employee_name: employee.name,
+      inserted_dates: insertedDates,
+      skipped_dates: skippedDates,
+      total_inserted: insertedDates.length
+    })
+  } catch (error) {
+    console.error('Assign mandatory leave error:', error)
+    return c.json({ error: '強制取得の設定に失敗しました' }, 500)
+  }
+})
+
+// 強制取得一覧API（従業員用）
+app.get('/api/paid-leaves/mandatory/:employee_id', async (c) => {
+  try {
+    const session = await validateSession(c, 'employee')
+    if (!session) {
+      return c.json({ error: '認証が必要です' }, 401)
+    }
+
+    const employee_id = parseInt(c.req.param('employee_id'))
+    
+    // 自分の情報のみ取得可能
+    if (session.role !== 'admin' && session.employee_id !== employee_id) {
+      return c.json({ error: 'アクセス権限がありません' }, 403)
+    }
+    
+    // 強制取得の有給一覧を取得（未来の日付のみ）
+    const now = getJSTNow().split('T')[0]
+    const { results } = await c.env.DB.prepare(
+      `SELECT pl.*, e.name as assigned_by_name
+       FROM paid_leaves pl
+       LEFT JOIN employees e ON pl.assigned_by = e.id
+       WHERE pl.employee_id = ? 
+       AND pl.is_mandatory = TRUE 
+       AND pl.leave_date >= ?
+       ORDER BY pl.leave_date ASC`
+    ).bind(employee_id, now).all()
+    
+    return c.json({
+      mandatory_leaves: results,
+      count: results.length
+    })
+  } catch (error) {
+    console.error('Get mandatory leaves error:', error)
+    return c.json({ error: '強制取得一覧の取得に失敗しました' }, 500)
+  }
+})
+
 // 勤怠記録取得（月別）
 app.get('/api/attendance', async (c) => {
   try {
@@ -2280,6 +2493,38 @@ app.get('/dashboard', (c) => {
 
             <!-- 有給管理タブ -->
             <div id="tabContentPaidLeaves" class="tab-content" style="display: none;">
+                <!-- 有給取得状況管理セクション -->
+                <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+                    <div class="flex justify-between items-center mb-4">
+                        <h2 class="text-xl font-bold text-gray-800">
+                            <i class="fas fa-exclamation-triangle mr-2"></i>
+                            有給取得状況管理
+                        </h2>
+                        <div class="flex items-center space-x-2">
+                            <label class="text-sm font-medium text-gray-700">年度:</label>
+                            <select id="statusYearSelector" class="px-3 py-1 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500">
+                                <option value="2024">2024年</option>
+                                <option value="2025">2025年</option>
+                                <option value="2026" selected>2026年</option>
+                            </select>
+                            <button id="refreshStatusBtn" class="px-3 py-1 bg-blue-600 text-white rounded-md hover:bg-blue-700 text-sm">
+                                <i class="fas fa-sync-alt mr-1"></i>
+                                更新
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <!-- 統計サマリー -->
+                    <div id="statusSummary" class="grid grid-cols-4 gap-4 mb-6">
+                        <!-- JavaScriptで動的に更新 -->
+                    </div>
+                    
+                    <!-- 従業員別取得状況テーブル -->
+                    <div id="statusTable" class="overflow-x-auto">
+                        <!-- JavaScriptで動的に更新 -->
+                    </div>
+                </div>
+                
                 <!-- 有給申請セクション -->
                 <div class="bg-white rounded-lg shadow-md p-6 mb-6">
                     <h2 class="text-xl font-bold text-gray-800 mb-4">
@@ -2674,6 +2919,84 @@ app.get('/dashboard', (c) => {
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- 強制取得設定モーダル -->
+        <div id="mandatoryLeaveModal" class="fixed inset-0 bg-gray-600 bg-opacity-50 hidden overflow-y-auto h-full w-full z-50">
+            <div class="relative top-20 mx-auto p-5 border w-full max-w-2xl shadow-lg rounded-md bg-white">
+                <div class="mt-3">
+                    <div class="flex justify-between items-center mb-4">
+                        <h3 class="text-lg font-bold text-gray-900">
+                            <i class="fas fa-calendar-check mr-2"></i>
+                            強制取得設定
+                        </h3>
+                        <button id="closeMandatoryModal" class="text-gray-400 hover:text-gray-600">
+                            <i class="fas fa-times text-2xl"></i>
+                        </button>
+                    </div>
+                    
+                    <div id="mandatoryLeaveForm">
+                        <!-- 従業員情報 -->
+                        <div class="mb-4 p-4 bg-blue-50 rounded-md">
+                            <h4 class="font-medium text-blue-800 mb-2">対象従業員</h4>
+                            <div class="text-sm text-blue-700">
+                                <p>氏名: <span id="modalEmployeeName" class="font-bold">-</span></p>
+                                <p>付与日数: <span id="modalGrantDays" class="font-bold">-</span>日</p>
+                                <p>使用済み: <span id="modalUsedDays" class="font-bold">-</span>日</p>
+                                <p>残り: <span id="modalRemainingDays" class="font-bold">-</span>日</p>
+                                <p class="text-red-600 font-bold mt-2">強制取得必要: <span id="modalRequiredDays">-</span>日</p>
+                            </div>
+                        </div>
+                        
+                        <!-- 日付選択 -->
+                        <div class="mb-4">
+                            <label class="block text-sm font-medium text-gray-700 mb-2">
+                                取得日を選択（複数選択可）
+                            </label>
+                            <div class="grid grid-cols-7 gap-2 mb-4">
+                                <!-- カレンダーヘッダー -->
+                                <div class="text-center text-xs font-bold text-red-600">日</div>
+                                <div class="text-center text-xs font-bold">月</div>
+                                <div class="text-center text-xs font-bold">火</div>
+                                <div class="text-center text-xs font-bold">水</div>
+                                <div class="text-center text-xs font-bold">木</div>
+                                <div class="text-center text-xs font-bold">金</div>
+                                <div class="text-center text-xs font-bold text-blue-600">土</div>
+                            </div>
+                            <div id="calendarGrid" class="grid grid-cols-7 gap-2">
+                                <!-- JavaScriptで動的に生成 -->
+                            </div>
+                        </div>
+                        
+                        <!-- 選択された日付一覧 -->
+                        <div class="mb-4">
+                            <label class="block text-sm font-medium text-gray-700 mb-2">
+                                選択された日付 (<span id="selectedCount">0</span>日)
+                            </label>
+                            <div id="selectedDates" class="flex flex-wrap gap-2 min-h-[40px] p-2 border border-gray-300 rounded-md">
+                                <!-- 選択された日付のバッジが表示される -->
+                            </div>
+                        </div>
+                        
+                        <!-- 理由 -->
+                        <div class="mb-4">
+                            <label class="block text-sm font-medium text-gray-700 mb-2">理由</label>
+                            <textarea id="mandatoryReason" rows="2" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500">年5日取得義務達成のため</textarea>
+                        </div>
+                        
+                        <!-- ボタン -->
+                        <div class="flex justify-end space-x-3">
+                            <button type="button" id="cancelMandatory" class="px-4 py-2 bg-gray-300 text-gray-700 rounded-md hover:bg-gray-400">
+                                キャンセル
+                            </button>
+                            <button type="button" id="saveMandatory" class="px-4 py-2 bg-red-600 text-white rounded-md hover:bg-red-700">
+                                <i class="fas fa-check mr-2"></i>
+                                強制取得を設定
+                            </button>
+                        </div>
                     </div>
                 </div>
             </div>

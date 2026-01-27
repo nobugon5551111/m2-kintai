@@ -81,6 +81,45 @@ class AttendanceSystemFull {
       });
     }
 
+    // 有給取得状況の年度選択変更
+    const statusYearSelector = document.getElementById('statusYearSelector');
+    if (statusYearSelector) {
+      statusYearSelector.addEventListener('change', () => {
+        this.loadPaidLeaveStatus();
+      });
+    }
+    
+    // 有給取得状況の更新ボタン
+    const refreshStatusBtn = document.getElementById('refreshStatusBtn');
+    if (refreshStatusBtn) {
+      refreshStatusBtn.addEventListener('click', () => {
+        this.loadPaidLeaveStatus();
+      });
+    }
+    
+    // 強制取得モーダルのボタン
+    const closeMandatoryModal = document.getElementById('closeMandatoryModal');
+    const cancelMandatory = document.getElementById('cancelMandatory');
+    const saveMandatory = document.getElementById('saveMandatory');
+    
+    if (closeMandatoryModal) {
+      closeMandatoryModal.addEventListener('click', () => {
+        this.closeMandatoryLeaveModal();
+      });
+    }
+    
+    if (cancelMandatory) {
+      cancelMandatory.addEventListener('click', () => {
+        this.closeMandatoryLeaveModal();
+      });
+    }
+    
+    if (saveMandatory) {
+      saveMandatory.addEventListener('click', () => {
+        this.saveMandatoryLeave();
+      });
+    }
+
     // 打刻ボタン
     const clockInBtn = document.getElementById('clockInBtn');
     const clockOutBtn = document.getElementById('clockOutBtn');
@@ -128,6 +167,7 @@ class AttendanceSystemFull {
         break;
       case 'paidleaves':
         this.loadPaidLeavesData();
+        this.loadPaidLeaveStatus(); // 有給取得状況も読み込む
         break;
       case 'reports':
         this.loadReportsData();
@@ -1004,6 +1044,296 @@ class AttendanceSystemFull {
         }
       }, 300);
     }, 3000);
+  }
+
+  // 有給取得状況を読み込む
+  async loadPaidLeaveStatus() {
+    const statusYearSelector = document.getElementById('statusYearSelector');
+    const year = statusYearSelector ? statusYearSelector.value : new Date().getFullYear();
+    
+    try {
+      const response = await axios.get(`/api/paid-leaves/status/${year}`, {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('session_token')}`
+        }
+      });
+      
+      const data = response.data;
+      this.displayPaidLeaveStatusSummary(data);
+      this.displayPaidLeaveStatusTable(data);
+    } catch (error) {
+      console.error('有給取得状況の読み込みエラー:', error);
+      this.showMessage('有給取得状況の読み込みに失敗しました', 'error');
+    }
+  }
+
+  // 統計サマリーを表示
+  displayPaidLeaveStatusSummary(data) {
+    const summaryDiv = document.getElementById('statusSummary');
+    if (!summaryDiv) return;
+    
+    summaryDiv.innerHTML = `
+      <div class="bg-red-50 p-4 rounded-lg border-2 border-red-200">
+        <div class="text-sm text-gray-600 mb-1">🔴 緊急</div>
+        <div class="text-3xl font-bold text-red-600">${data.summary.critical}人</div>
+        <div class="text-xs text-gray-500 mt-1">強制取得必要</div>
+      </div>
+      
+      <div class="bg-orange-50 p-4 rounded-lg border-2 border-orange-200">
+        <div class="text-sm text-gray-600 mb-1">🟠 警告</div>
+        <div class="text-3xl font-bold text-orange-600">${data.summary.warning}人</div>
+        <div class="text-xs text-gray-500 mt-1">早急に取得</div>
+      </div>
+      
+      <div class="bg-yellow-50 p-4 rounded-lg border-2 border-yellow-200">
+        <div class="text-sm text-gray-600 mb-1">🟡 注意</div>
+        <div class="text-3xl font-bold text-yellow-600">${data.summary.attention}人</div>
+        <div class="text-xs text-gray-500 mt-1">計画的に取得</div>
+      </div>
+      
+      <div class="bg-green-50 p-4 rounded-lg border-2 border-green-200">
+        <div class="text-sm text-gray-600 mb-1">✅ 正常</div>
+        <div class="text-3xl font-bold text-green-600">${data.summary.normal}人</div>
+        <div class="text-xs text-gray-500 mt-1">問題なし</div>
+      </div>
+    `;
+  }
+
+  // 従業員別取得状況テーブルを表示
+  displayPaidLeaveStatusTable(data) {
+    const tableDiv = document.getElementById('statusTable');
+    if (!tableDiv) return;
+    
+    // 警告レベル順にソート（緊急→警告→注意→正常）
+    const alertLevelOrder = { 'critical': 0, 'warning': 1, 'attention': 2, 'normal': 3 };
+    const sortedEmployees = data.employees.sort((a, b) => {
+      return alertLevelOrder[a.alert_level] - alertLevelOrder[b.alert_level];
+    });
+    
+    let tableHtml = `
+      <table class="min-w-full bg-white">
+        <thead class="bg-gray-100 sticky top-0">
+          <tr>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">状態</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">氏名</th>
+            <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">付与日数</th>
+            <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">使用済み</th>
+            <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">残り</th>
+            <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">強制取得必要</th>
+            <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">期限</th>
+            <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">残日数</th>
+            <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">アクション</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200">
+    `;
+    
+    sortedEmployees.forEach(employee => {
+      const alertBadge = this.getAlertBadge(employee.alert_level);
+      const deadlineClass = employee.days_until_deadline < 30 ? 'text-red-600 font-bold' : 'text-gray-700';
+      
+      tableHtml += `
+        <tr class="hover:bg-gray-50">
+          <td class="px-4 py-3 whitespace-nowrap">${alertBadge}</td>
+          <td class="px-4 py-3 whitespace-nowrap font-medium text-gray-900">${employee.employee_name}</td>
+          <td class="px-4 py-3 text-center whitespace-nowrap">${employee.grant_days}日</td>
+          <td class="px-4 py-3 text-center whitespace-nowrap">${employee.used_days}日</td>
+          <td class="px-4 py-3 text-center whitespace-nowrap font-bold text-blue-600">${employee.remaining_days}日</td>
+          <td class="px-4 py-3 text-center whitespace-nowrap">
+            ${employee.mandatory_required ? 
+              `<span class="font-bold text-red-600">${employee.mandatory_required_days}日</span>` : 
+              '<span class="text-gray-400">-</span>'}
+          </td>
+          <td class="px-4 py-3 text-center whitespace-nowrap text-sm">${employee.deadline}</td>
+          <td class="px-4 py-3 text-center whitespace-nowrap ${deadlineClass}">${employee.days_until_deadline}日</td>
+          <td class="px-4 py-3 text-center whitespace-nowrap">
+            ${employee.mandatory_required ? 
+              `<button class="px-3 py-1 bg-red-600 text-white text-sm rounded hover:bg-red-700" 
+                      onclick="attendanceSystem.openMandatoryLeaveModal(${employee.employee_id}, '${employee.employee_name}', ${employee.grant_days}, ${employee.used_days}, ${employee.remaining_days}, ${employee.mandatory_required_days})">
+                <i class="fas fa-exclamation-circle mr-1"></i>
+                強制設定
+              </button>` : 
+              '<span class="text-gray-400">-</span>'}
+          </td>
+        </tr>
+      `;
+    });
+    
+    tableHtml += `
+        </tbody>
+      </table>
+    `;
+    
+    tableDiv.innerHTML = tableHtml;
+  }
+
+  // 警告レベルのバッジを取得
+  getAlertBadge(level) {
+    const badges = {
+      'critical': '<span class="px-2 py-1 text-xs font-bold bg-red-100 text-red-800 rounded">🔴 緊急</span>',
+      'warning': '<span class="px-2 py-1 text-xs font-bold bg-orange-100 text-orange-800 rounded">🟠 警告</span>',
+      'attention': '<span class="px-2 py-1 text-xs font-bold bg-yellow-100 text-yellow-800 rounded">🟡 注意</span>',
+      'normal': '<span class="px-2 py-1 text-xs font-bold bg-green-100 text-green-800 rounded">✅ 正常</span>'
+    };
+    return badges[level] || badges.normal;
+  }
+
+  // 強制取得モーダルを開く
+  openMandatoryLeaveModal(employeeId, employeeName, grantDays, usedDays, remainingDays, requiredDays) {
+    this.mandatoryEmployeeId = employeeId;
+    this.selectedMandatoryDates = [];
+    
+    // 従業員情報を表示
+    document.getElementById('modalEmployeeName').textContent = employeeName;
+    document.getElementById('modalGrantDays').textContent = grantDays;
+    document.getElementById('modalUsedDays').textContent = usedDays;
+    document.getElementById('modalRemainingDays').textContent = remainingDays;
+    document.getElementById('modalRequiredDays').textContent = requiredDays;
+    
+    // カレンダーを生成
+    this.generateMandatoryCalendar();
+    
+    // モーダルを表示
+    document.getElementById('mandatoryLeaveModal').classList.remove('hidden');
+  }
+
+  // カレンダーを生成
+  generateMandatoryCalendar() {
+    const calendarGrid = document.getElementById('calendarGrid');
+    if (!calendarGrid) return;
+    
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    
+    // 月の初日と最終日を取得
+    const firstDay = new Date(year, month, 1);
+    const lastDay = new Date(year, month + 1, 0);
+    
+    // 初日の曜日（0=日曜日）
+    const firstDayOfWeek = firstDay.getDay();
+    
+    let calendarHtml = '';
+    
+    // 空白セルを追加
+    for (let i = 0; i < firstDayOfWeek; i++) {
+      calendarHtml += '<div class="p-2"></div>';
+    }
+    
+    // 日付セルを追加
+    for (let day = 1; day <= lastDay.getDate(); day++) {
+      const date = new Date(year, month, day);
+      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const dayOfWeek = date.getDay();
+      
+      // 過去の日付は選択不可
+      const isPast = date < new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const dayClass = dayOfWeek === 0 ? 'text-red-600' : dayOfWeek === 6 ? 'text-blue-600' : 'text-gray-700';
+      
+      calendarHtml += `
+        <button type="button"
+                class="calendar-day p-2 text-center border rounded hover:bg-blue-50 ${dayClass} ${isPast ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}"
+                data-date="${dateStr}"
+                ${isPast ? 'disabled' : ''}
+                onclick="attendanceSystem.toggleMandatoryDate('${dateStr}')">
+          ${day}
+        </button>
+      `;
+    }
+    
+    calendarGrid.innerHTML = calendarHtml;
+  }
+
+  // 日付の選択/解除をトグル
+  toggleMandatoryDate(dateStr) {
+    const index = this.selectedMandatoryDates.indexOf(dateStr);
+    
+    if (index > -1) {
+      // 既に選択済み → 解除
+      this.selectedMandatoryDates.splice(index, 1);
+    } else {
+      // 未選択 → 追加
+      this.selectedMandatoryDates.push(dateStr);
+    }
+    
+    // UI更新
+    this.updateMandatoryDateUI();
+  }
+
+  // 選択された日付のUI更新
+  updateMandatoryDateUI() {
+    // カレンダーの背景色を更新
+    document.querySelectorAll('.calendar-day').forEach(btn => {
+      const date = btn.getAttribute('data-date');
+      if (this.selectedMandatoryDates.includes(date)) {
+        btn.classList.add('bg-red-100', 'border-red-500', 'font-bold');
+      } else {
+        btn.classList.remove('bg-red-100', 'border-red-500', 'font-bold');
+      }
+    });
+    
+    // 選択された日付一覧を表示
+    const selectedDatesDiv = document.getElementById('selectedDates');
+    const selectedCount = document.getElementById('selectedCount');
+    
+    if (selectedCount) {
+      selectedCount.textContent = this.selectedMandatoryDates.length;
+    }
+    
+    if (selectedDatesDiv) {
+      if (this.selectedMandatoryDates.length === 0) {
+        selectedDatesDiv.innerHTML = '<span class="text-gray-400 text-sm">日付を選択してください</span>';
+      } else {
+        selectedDatesDiv.innerHTML = this.selectedMandatoryDates.sort().map(date => {
+          return `
+            <span class="inline-flex items-center px-3 py-1 bg-red-100 text-red-800 rounded-full text-sm">
+              ${date}
+              <button type="button" class="ml-2 text-red-600 hover:text-red-800" onclick="attendanceSystem.toggleMandatoryDate('${date}')">
+                <i class="fas fa-times"></i>
+              </button>
+            </span>
+          `;
+        }).join('');
+      }
+    }
+  }
+
+  // 強制取得を保存
+  async saveMandatoryLeave() {
+    if (this.selectedMandatoryDates.length === 0) {
+      this.showMessage('日付を選択してください', 'error');
+      return;
+    }
+    
+    const reason = document.getElementById('mandatoryReason').value;
+    
+    try {
+      const response = await axios.post('/api/paid-leaves/assign-mandatory', {
+        employee_id: this.mandatoryEmployeeId,
+        dates: this.selectedMandatoryDates,
+        reason: reason
+      }, {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('session_token')}`
+        }
+      });
+      
+      this.showMessage(response.data.message || '強制取得を設定しました', 'success');
+      this.closeMandatoryLeaveModal();
+      
+      // 状況を再読み込み
+      await this.loadPaidLeaveStatus();
+    } catch (error) {
+      console.error('強制取得設定エラー:', error);
+      this.showMessage(error.response?.data?.error || '強制取得の設定に失敗しました', 'error');
+    }
+  }
+
+  // モーダルを閉じる
+  closeMandatoryLeaveModal() {
+    document.getElementById('mandatoryLeaveModal').classList.add('hidden');
+    this.mandatoryEmployeeId = null;
+    this.selectedMandatoryDates = [];
   }
 }
 
