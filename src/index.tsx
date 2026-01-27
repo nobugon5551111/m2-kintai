@@ -307,17 +307,24 @@ function calculateNightShiftMinutes(clockIn: string, clockOut: string): number {
 // ログイン
 app.post('/api/auth/login', async (c) => {
   try {
-    const { username, password } = await c.req.json()
+    const { username, password, employee_number } = await c.req.json()
     
-    const user = await c.env.DB.prepare(
-      `SELECT uc.*, e.name, e.id as employee_id 
-       FROM user_credentials uc 
-       JOIN employees e ON uc.employee_id = e.id 
-       WHERE uc.username = ? AND uc.is_active = 1`
-    ).bind(username).first()
+    // employee_numberまたはusernameでログイン
+    const loginField = employee_number || username
+    const query = employee_number 
+      ? `SELECT uc.*, e.name, e.id as employee_id, e.employee_number
+         FROM user_credentials uc 
+         JOIN employees e ON uc.employee_id = e.id 
+         WHERE e.employee_number = ? AND uc.is_active = 1`
+      : `SELECT uc.*, e.name, e.id as employee_id, e.employee_number
+         FROM user_credentials uc 
+         JOIN employees e ON uc.employee_id = e.id 
+         WHERE uc.username = ? AND uc.is_active = 1`
+    
+    const user = await c.env.DB.prepare(query).bind(loginField).first()
     
     if (!user || !(await verifyPassword(password, user.password_hash))) {
-      return c.json({ error: 'ユーザー名またはパスワードが間違っています' }, 401)
+      return c.json({ error: 'ログイン情報が正しくありません' }, 401)
     }
     
     // セッショントークン生成
