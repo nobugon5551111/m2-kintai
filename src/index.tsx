@@ -391,6 +391,25 @@ app.get('/api/employees', async (c) => {
   }
 })
 
+// 個別従業員取得
+app.get('/api/employees/:id', async (c) => {
+  try {
+    const employeeId = c.req.param('id')
+    const employee = await c.env.DB.prepare(
+      'SELECT * FROM employees WHERE id = ?'
+    ).bind(employeeId).first()
+    
+    if (!employee) {
+      return c.json({ error: '従業員が見つかりません' }, 404)
+    }
+    
+    return c.json(employee)
+  } catch (error) {
+    console.error('Error fetching employee:', error)
+    return c.json({ error: 'Failed to fetch employee' }, 500)
+  }
+})
+
 // 従業員追加（管理者のみ）
 app.post('/api/employees', async (c) => {
   try {
@@ -533,7 +552,12 @@ app.put('/api/employees/:id', async (c) => {
       hourly_wage,
       monthly_salary,
       standard_start_time,
-      active
+      active,
+      annual_paid_leave_days,
+      paid_leave_grant_year,
+      driver_capable,
+      sc_capable,
+      phone
     } = await c.req.json()
 
     // 従業員存在確認
@@ -550,12 +574,17 @@ app.put('/api/employees/:id', async (c) => {
       `UPDATE employees SET 
         employee_number = ?, name = ?, email = ?, department = ?, position = ?,
         employee_type = ?, hourly_wage = ?, monthly_salary = ?, 
-        standard_start_time = ?, active = ?, updated_at = ?
+        standard_start_time = ?, active = ?, 
+        annual_paid_leave_days = ?, paid_leave_grant_year = ?,
+        driver_capable = ?, sc_capable = ?, phone = ?,
+        updated_at = ?
        WHERE id = ?`
     ).bind(
       employee_number, name, email || null, department || null, position || null,
       employee_type, hourly_wage || null, monthly_salary || null,
       standard_start_time || '09:00', active ? 1 : 0,
+      annual_paid_leave_days || 10, paid_leave_grant_year || new Date().getFullYear(),
+      driver_capable ? 1 : 0, sc_capable ? 1 : 0, phone || null,
       getJSTNow(), employeeId
     ).run()
 
@@ -2742,6 +2771,7 @@ app.get('/dashboard', (c) => {
                                             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">氏名</th>
                                             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">部署</th>
                                             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">役職</th>
+                                            <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">有給付与日数</th>
                                             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ステータス</th>
                                             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">操作</th>
                                         </tr>
@@ -2852,6 +2882,124 @@ app.get('/dashboard', (c) => {
 
             <!-- メッセージ表示エリア -->
             <div id="messageArea" class="fixed bottom-4 right-4 max-w-md"></div>
+            
+            <!-- 従業員編集モーダル -->
+            <div id="employeeEditModal" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full hidden z-50">
+                <div class="relative top-20 mx-auto p-5 border w-11/12 md:w-3/4 lg:w-1/2 shadow-lg rounded-md bg-white">
+                    <div class="mt-3">
+                        <div class="flex justify-between items-center mb-4">
+                            <h3 class="text-lg font-medium text-gray-900">
+                                <i class="fas fa-user-edit mr-2"></i>
+                                従業員情報編集
+                            </h3>
+                            <button id="closeEmployeeModal" class="text-gray-400 hover:text-gray-600">
+                                <i class="fas fa-times text-xl"></i>
+                            </button>
+                        </div>
+                        
+                        <form id="employeeEditForm" class="space-y-4">
+                            <input type="hidden" id="editEmployeeId" />
+                            
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">氏名 *</label>
+                                    <input type="text" id="editEmployeeName" required
+                                           class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">社員番号</label>
+                                    <input type="text" id="editEmployeeNumber" 
+                                           class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                </div>
+                            </div>
+                            
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">部署</label>
+                                    <input type="text" id="editEmployeeDepartment" 
+                                           class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">役職</label>
+                                    <input type="text" id="editEmployeePosition" 
+                                           class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                </div>
+                            </div>
+                            
+                            <!-- 有給休暇設定 -->
+                            <div class="p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                                <h4 class="text-sm font-bold text-blue-800 mb-3">
+                                    <i class="fas fa-umbrella-beach mr-2"></i>
+                                    有給休暇設定
+                                </h4>
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-2">
+                                            年間有給取得可能日数 *
+                                            <i class="fas fa-info-circle text-gray-400 ml-1" title="従業員の勤続年数に応じて設定してください"></i>
+                                        </label>
+                                        <input type="number" id="editAnnualPaidLeaveDays" min="0" max="40" required
+                                               class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                        <p class="text-xs text-gray-500 mt-1">
+                                            ※ 入社1年目:10日、2年目:11日、...、6年目以降:20日
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-2">付与年度</label>
+                                        <input type="number" id="editPaidLeaveGrantYear" min="2020" max="2030"
+                                               class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">メールアドレス</label>
+                                    <input type="email" id="editEmployeeEmail" 
+                                           class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">電話番号</label>
+                                    <input type="tel" id="editEmployeePhone" 
+                                           class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                </div>
+                            </div>
+                            
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label class="flex items-center cursor-pointer">
+                                        <input type="checkbox" id="editDriverCapable" class="mr-2" />
+                                        <span class="text-sm font-medium text-gray-700">ドライバー可能</span>
+                                    </label>
+                                </div>
+                                <div>
+                                    <label class="flex items-center cursor-pointer">
+                                        <input type="checkbox" id="editScCapable" class="mr-2" />
+                                        <span class="text-sm font-medium text-gray-700">SC可能</span>
+                                    </label>
+                                </div>
+                            </div>
+                            
+                            <div>
+                                <label class="flex items-center cursor-pointer">
+                                    <input type="checkbox" id="editEmployeeActive" class="mr-2" />
+                                    <span class="text-sm font-medium text-gray-700">アクティブ（退職済みの場合はチェックを外す）</span>
+                                </label>
+                            </div>
+                            
+                            <div class="flex justify-end space-x-3 pt-4">
+                                <button type="button" id="cancelEmployeeEdit" class="px-4 py-2 bg-gray-300 text-gray-700 rounded-md hover:bg-gray-400">
+                                    キャンセル
+                                </button>
+                                <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">
+                                    <i class="fas fa-save mr-2"></i>
+                                    保存
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
             
             <!-- 編集モーダル -->
             <div id="editModal" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full hidden">

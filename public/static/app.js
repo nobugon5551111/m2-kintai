@@ -119,6 +119,30 @@ class AttendanceSystemFull {
         this.saveMandatoryLeave();
       });
     }
+    
+    // 従業員編集モーダルのボタン
+    const closeEmployeeModal = document.getElementById('closeEmployeeModal');
+    const cancelEmployeeEdit = document.getElementById('cancelEmployeeEdit');
+    const employeeEditForm = document.getElementById('employeeEditForm');
+    
+    if (closeEmployeeModal) {
+      closeEmployeeModal.addEventListener('click', () => {
+        this.closeEmployeeEditModal();
+      });
+    }
+    
+    if (cancelEmployeeEdit) {
+      cancelEmployeeEdit.addEventListener('click', () => {
+        this.closeEmployeeEditModal();
+      });
+    }
+    
+    if (employeeEditForm) {
+      employeeEditForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        this.saveEmployeeEdit();
+      });
+    }
 
     // 打刻ボタン
     const clockInBtn = document.getElementById('clockInBtn');
@@ -171,6 +195,9 @@ class AttendanceSystemFull {
         break;
       case 'reports':
         this.loadReportsData();
+        break;
+      case 'admin':
+        this.loadEmployeeManagement(); // 従業員管理を読み込む
         break;
     }
   }
@@ -1334,6 +1361,126 @@ class AttendanceSystemFull {
     document.getElementById('mandatoryLeaveModal').classList.add('hidden');
     this.mandatoryEmployeeId = null;
     this.selectedMandatoryDates = [];
+  }
+
+  // 従業員管理テーブルを表示
+  async loadEmployeeManagement() {
+    const tableBody = document.getElementById('employeeTableBody');
+    if (!tableBody) return;
+    
+    try {
+      const response = await axios.get('/api/employees');
+      const employees = response.data.employees;
+      
+      let tableHtml = '';
+      employees.forEach(employee => {
+        const statusBadge = employee.active ? 
+          '<span class="px-2 py-1 text-xs font-bold bg-green-100 text-green-800 rounded">アクティブ</span>' :
+          '<span class="px-2 py-1 text-xs font-bold bg-gray-100 text-gray-800 rounded">退職済み</span>';
+        
+        tableHtml += `
+          <tr class="hover:bg-gray-50">
+            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${employee.employee_number || '-'}</td>
+            <td class="px-4 py-3 whitespace-nowrap font-medium text-gray-900">${employee.name}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-700">${employee.department || '-'}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-700">${employee.position || '-'}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-center">
+              <span class="px-3 py-1 bg-blue-100 text-blue-800 font-bold rounded">${employee.annual_paid_leave_days || 10}日</span>
+            </td>
+            <td class="px-4 py-3 whitespace-nowrap">${statusBadge}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm">
+              <button class="px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700"
+                      onclick="attendanceSystem.openEmployeeEditModal(${employee.id})">
+                <i class="fas fa-edit mr-1"></i>
+                編集
+              </button>
+            </td>
+          </tr>
+        `;
+      });
+      
+      tableBody.innerHTML = tableHtml;
+    } catch (error) {
+      console.error('従業員データ読み込みエラー:', error);
+      this.showMessage('従業員データの読み込みに失敗しました', 'error');
+    }
+  }
+
+  // 従業員編集モーダルを開く
+  async openEmployeeEditModal(employeeId) {
+    try {
+      const response = await axios.get(`/api/employees/${employeeId}`);
+      const employee = response.data;
+      
+      // フォームに値を設定
+      document.getElementById('editEmployeeId').value = employee.id;
+      document.getElementById('editEmployeeName').value = employee.name;
+      document.getElementById('editEmployeeNumber').value = employee.employee_number || '';
+      document.getElementById('editEmployeeDepartment').value = employee.department || '';
+      document.getElementById('editEmployeePosition').value = employee.position || '';
+      document.getElementById('editAnnualPaidLeaveDays').value = employee.annual_paid_leave_days || 10;
+      document.getElementById('editPaidLeaveGrantYear').value = employee.paid_leave_grant_year || new Date().getFullYear();
+      document.getElementById('editEmployeeEmail').value = employee.email || '';
+      document.getElementById('editEmployeePhone').value = employee.phone || '';
+      document.getElementById('editDriverCapable').checked = employee.driver_capable ? true : false;
+      document.getElementById('editScCapable').checked = employee.sc_capable ? true : false;
+      document.getElementById('editEmployeeActive').checked = employee.active ? true : false;
+      
+      // モーダルを表示
+      document.getElementById('employeeEditModal').classList.remove('hidden');
+    } catch (error) {
+      console.error('従業員データ取得エラー:', error);
+      this.showMessage('従業員データの取得に失敗しました', 'error');
+    }
+  }
+
+  // 従業員情報を保存
+  async saveEmployeeEdit() {
+    const employeeId = document.getElementById('editEmployeeId').value;
+    
+    const data = {
+      employee_number: document.getElementById('editEmployeeNumber').value,
+      name: document.getElementById('editEmployeeName').value,
+      department: document.getElementById('editEmployeeDepartment').value,
+      position: document.getElementById('editEmployeePosition').value,
+      annual_paid_leave_days: parseInt(document.getElementById('editAnnualPaidLeaveDays').value),
+      paid_leave_grant_year: parseInt(document.getElementById('editPaidLeaveGrantYear').value),
+      email: document.getElementById('editEmployeeEmail').value,
+      phone: document.getElementById('editEmployeePhone').value,
+      driver_capable: document.getElementById('editDriverCapable').checked,
+      sc_capable: document.getElementById('editScCapable').checked,
+      active: document.getElementById('editEmployeeActive').checked,
+      employee_type: 'employee',
+      standard_start_time: '09:00'
+    };
+    
+    try {
+      const response = await axios.put(`/api/employees/${employeeId}`, data, {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('session_token')}`
+        }
+      });
+      
+      this.showMessage(response.data.message || '従業員情報を更新しました', 'success');
+      this.closeEmployeeEditModal();
+      
+      // テーブルを再読み込み
+      await this.loadEmployeeManagement();
+      await this.loadEmployees();
+      
+      // 有給管理タブが開いている場合は再読み込み
+      if (this.currentTab === 'paidleaves') {
+        await this.loadPaidLeaveStatus();
+      }
+    } catch (error) {
+      console.error('従業員情報更新エラー:', error);
+      this.showMessage(error.response?.data?.error || '従業員情報の更新に失敗しました', 'error');
+    }
+  }
+
+  // 従業員編集モーダルを閉じる
+  closeEmployeeEditModal() {
+    document.getElementById('employeeEditModal').classList.add('hidden');
   }
 }
 
