@@ -4,6 +4,7 @@
   "scripts": {
     "dev": "vite",
     "dev:sandbox": "wrangler pages dev dist --d1=attendance-management-prod-v2 --local --ip 0.0.0.0 --port 3000",
+    "dev:safe": "npm run db:migrate:local && npm run build && pm2 restart webapp",
     "build": "npm run build:css && vite build",
     "build:css": "tailwindcss -i ./src/styles.css -o ./public/static/styles.css --minify",
     "preview": "wrangler pages dev dist",
