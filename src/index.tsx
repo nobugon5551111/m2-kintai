@@ -3157,7 +3157,7 @@ app.get('/dashboard', (c) => {
             </div>
         </div>
         
-        <script src="/static/admin.js?v=20260103-client-time-fix"></script>
+        <script src="/static/admin.js?v=20260127-paid-leave-fields"></script>
     </body>
     </html>
   `)
