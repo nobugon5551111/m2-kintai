@@ -2053,8 +2053,8 @@ app.get('/employee', (c) => {
                             </h3>
                             <select id="monthSelector" class="px-3 py-1 border border-gray-300 rounded text-sm">
                                 <option value="${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}">${new Date().getFullYear()}年${new Date().getMonth() + 1}月</option>
-                                <option value="${new Date().getFullYear()}-${String(new Date().getMonth()).padStart(2, '0')}">${new Date().getFullYear()}年${new Date().getMonth() === 0 ? 12 : new Date().getMonth()}月</option>
-                                <option value="${new Date().getMonth() === 0 ? new Date().getFullYear() - 1 : new Date().getFullYear()}-${String(new Date().getMonth() === 0 ? 11 : new Date().getMonth() - 1).padStart(2, '0')}">${new Date().getMonth() <= 1 ? new Date().getFullYear() - 1 : new Date().getFullYear()}年${new Date().getMonth() <= 1 ? (new Date().getMonth() === 0 ? 11 : 12) : new Date().getMonth() - 1}月</option>
+                                <option value="${new Date().getMonth() === 0 ? new Date().getFullYear() - 1 : new Date().getFullYear()}-${String(new Date().getMonth() === 0 ? 12 : new Date().getMonth()).padStart(2, '0')}">${new Date().getMonth() === 0 ? new Date().getFullYear() - 1 : new Date().getFullYear()}年${new Date().getMonth() === 0 ? 12 : new Date().getMonth()}月</option>
+                                <option value="${new Date().getMonth() <= 1 ? new Date().getFullYear() - 1 : new Date().getFullYear()}-${String(new Date().getMonth() <= 1 ? (new Date().getMonth() === 0 ? 11 : 12) : new Date().getMonth() - 1).padStart(2, '0')}">${new Date().getMonth() <= 1 ? new Date().getFullYear() - 1 : new Date().getFullYear()}年${new Date().getMonth() <= 1 ? (new Date().getMonth() === 0 ? 11 : 12) : new Date().getMonth() - 1}月</option>
                             </select>
                         </div>
                     </div>
