@@ -1570,6 +1570,7 @@ app.get('/api/reports/monthly/:employee_id', async (c) => {
       start_time: record.clock_in_time ? record.clock_in_time.slice(11, 16) : null,
       end_time: record.clock_out_time ? record.clock_out_time.slice(11, 16) : null,
       work_minutes: record.work_minutes || 0,
+      break_minutes: record.break_minutes || 0,
       overtime_minutes: record.overtime_minutes || 0,
       notes: record.notes || ''
     }))
@@ -1580,6 +1581,7 @@ app.get('/api/reports/monthly/:employee_id', async (c) => {
       summary: {
         total_work_days: totalWorkDays,
         total_work_minutes: attendance.reduce((sum, r) => sum + (r.work_minutes || 0), 0),
+        total_break_minutes: totalBreakMinutes,
         total_overtime_minutes: totalOvertimeMinutes,
         paid_leaves_taken: paidLeaveData.paidLeavesTaken
       },
@@ -2659,7 +2661,7 @@ app.get('/dashboard', (c) => {
                 </div>
                 
                 <!-- 月次統計サマリー -->
-                <div id="reportSummary" class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6" style="display: none;">
+                <div id="reportSummary" class="grid grid-cols-1 md:grid-cols-5 gap-4 mb-6" style="display: none;">
                     <div class="bg-blue-50 rounded-lg p-6 text-center">
                         <div class="text-blue-600 text-3xl font-bold" id="totalWorkDays">-</div>
                         <div class="text-blue-800 font-medium mt-2">出勤日数</div>
@@ -2667,6 +2669,10 @@ app.get('/dashboard', (c) => {
                     <div class="bg-green-50 rounded-lg p-6 text-center">
                         <div class="text-green-600 text-3xl font-bold" id="totalWorkHours">- h</div>
                         <div class="text-green-800 font-medium mt-2">総勤務時間</div>
+                    </div>
+                    <div class="bg-gray-50 rounded-lg p-6 text-center">
+                        <div class="text-gray-600 text-3xl font-bold" id="totalBreakHours">- h</div>
+                        <div class="text-gray-800 font-medium mt-2">総休憩時間</div>
                     </div>
                     <div class="bg-orange-50 rounded-lg p-6 text-center">
                         <div class="text-orange-600 text-3xl font-bold" id="totalOvertimeHours">- h</div>

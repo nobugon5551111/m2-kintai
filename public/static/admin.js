@@ -1527,6 +1527,7 @@ class AdminApp {
         // 統計サマリーの表示
         document.getElementById('totalWorkDays').textContent = report.summary.total_work_days;
         document.getElementById('totalWorkHours').textContent = Math.floor(report.summary.total_work_minutes / 60) + 'h ' + (report.summary.total_work_minutes % 60) + 'm';
+        document.getElementById('totalBreakHours').textContent = Math.floor((report.summary.total_break_minutes || 0) / 60) + 'h ' + ((report.summary.total_break_minutes || 0) % 60) + 'm';
         document.getElementById('totalOvertimeHours').textContent = Math.floor(report.summary.total_overtime_minutes / 60) + 'h ' + (report.summary.total_overtime_minutes % 60) + 'm';
         document.getElementById('totalPaidLeaves').textContent = report.summary.paid_leaves_taken;
         
@@ -1544,6 +1545,7 @@ class AdminApp {
                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">出勤</th>
                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">退勤</th>
                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">勤務時間</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">休憩時間</th>
                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">残業時間</th>
                         <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">備考</th>
                     </tr>
@@ -1554,12 +1556,13 @@ class AdminApp {
         if (report.attendance.length === 0) {
             html += `
                 <tr>
-                    <td colspan="6" class="px-6 py-4 text-center text-gray-500">記録がありません</td>
+                    <td colspan="7" class="px-6 py-4 text-center text-gray-500">記録がありません</td>
                 </tr>
             `;
         } else {
             report.attendance.forEach(record => {
                 const workHours = Math.floor(record.work_minutes / 60) + ':' + String(record.work_minutes % 60).padStart(2, '0');
+                const breakHours = Math.floor((record.break_minutes || 0) / 60) + ':' + String((record.break_minutes || 0) % 60).padStart(2, '0');
                 const overtimeHours = Math.floor(record.overtime_minutes / 60) + ':' + String(record.overtime_minutes % 60).padStart(2, '0');
                 
                 html += `
@@ -1568,6 +1571,7 @@ class AdminApp {
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.start_time || '-'}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.end_time || '-'}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${workHours}</td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${breakHours}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${overtimeHours}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${record.notes || '-'}</td>
                     </tr>
@@ -1594,13 +1598,14 @@ class AdminApp {
         }
         
         const report = this.currentReport;
-        let csv = 'Date,Start Time,End Time,Work Hours,Overtime Hours,Notes\n';
+        let csv = 'Date,Start Time,End Time,Work Hours,Break Hours,Overtime Hours,Notes\n';
         
         report.attendance.forEach(record => {
             const workHours = Math.floor(record.work_minutes / 60) + ':' + String(record.work_minutes % 60).padStart(2, '0');
+            const breakHours = Math.floor((record.break_minutes || 0) / 60) + ':' + String((record.break_minutes || 0) % 60).padStart(2, '0');
             const overtimeHours = Math.floor(record.overtime_minutes / 60) + ':' + String(record.overtime_minutes % 60).padStart(2, '0');
             
-            csv += `${record.date},${record.start_time || ''},${record.end_time || ''},${workHours},${overtimeHours},"${record.notes || ''}"\n`;
+            csv += `${record.date},${record.start_time || ''},${record.end_time || ''},${workHours},${breakHours},${overtimeHours},"${record.notes || ''}"\n`;
         });
         
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
