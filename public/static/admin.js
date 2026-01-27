@@ -1885,6 +1885,33 @@ class AdminApp {
                             早朝業務チェックなしの場合、この時刻に丸められます
                         </p>
                     </div>
+                    
+                    <!-- 有給休暇設定 -->
+                    <div class="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                        <h4 class="text-sm font-bold text-blue-800 mb-3">
+                            <i class="fas fa-umbrella-beach mr-2"></i>
+                            有給休暇設定
+                        </h4>
+                        <div class="mb-3">
+                            <label class="block text-sm font-medium text-gray-700 mb-2">
+                                年間有給取得可能日数 *
+                                <i class="fas fa-info-circle text-gray-400 ml-1" title="従業員の勤続年数に応じて設定してください"></i>
+                            </label>
+                            <input type="number" id="annualPaidLeaveDays" min="0" max="40" 
+                                   class="w-full p-2 border border-gray-300 rounded-md" 
+                                   value="${employee?.annual_paid_leave_days || 10}" required>
+                            <p class="text-xs text-gray-500 mt-1">
+                                ※ 入社1年目:10日、2年目:11日、...、6年目以降:20日
+                            </p>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">付与年度</label>
+                            <input type="number" id="paidLeaveGrantYear" min="2020" max="2030" 
+                                   class="w-full p-2 border border-gray-300 rounded-md" 
+                                   value="${employee?.paid_leave_grant_year || new Date().getFullYear()}">
+                        </div>
+                    </div>
+                    
                     ${isEdit ? `
                     <div class="mb-4">
                         <label class="block text-sm font-medium text-gray-700 mb-2">ステータス</label>
@@ -1950,6 +1977,8 @@ class AdminApp {
                 position: document.getElementById('employeePosition').value,
                 employee_type: document.getElementById('employeeType').value,
                 standard_start_time: document.getElementById('standardStartTime').value,
+                annual_paid_leave_days: parseInt(document.getElementById('annualPaidLeaveDays').value) || 10,
+                paid_leave_grant_year: parseInt(document.getElementById('paidLeaveGrantYear').value) || new Date().getFullYear(),
             };
             
             if (isEdit) {
