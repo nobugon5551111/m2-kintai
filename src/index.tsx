@@ -496,6 +496,7 @@ app.post('/api/employees', async (c) => {
     }
 
     // 従業員を追加
+    const now = getJSTNow()
     const result = await c.env.DB.prepare(
       `INSERT INTO employees (
         employee_number, name, email, department, position, 
@@ -505,13 +506,24 @@ app.post('/api/employees', async (c) => {
       newEmployeeNumber, name, email || null, department || null, position || null,
       employee_type, hourly_wage || null, monthly_salary || null,
       employee_type === 'employee' ? '08:00' : '09:00', // デフォルト：employee=8時、temp=9時
-      getJSTNow(), getJSTNow()
+      now, now
     ).run()
+
+    const newEmployeeId = result.meta.last_row_id
+
+    // 認証情報を自動作成（デフォルトパスワード: 123456）
+    // パスワードハッシュは '123456' に対応
+    const defaultPasswordHash = '$2b$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi'
+    
+    await c.env.DB.prepare(
+      `INSERT INTO user_credentials (employee_id, username, password_hash, role, is_active, created_at, updated_at)
+       VALUES (?, ?, ?, 'employee', 1, ?, ?)`
+    ).bind(newEmployeeId, name, defaultPasswordHash, now, now).run()
 
     return c.json({
       success: true,
       employee: {
-        id: result.meta.last_row_id,
+        id: newEmployeeId,
         employee_number: newEmployeeNumber,
         name,
         email,
@@ -521,7 +533,8 @@ app.post('/api/employees', async (c) => {
         hourly_wage,
         monthly_salary,
         standard_start_time: employee_type === 'employee' ? '08:00' : '09:00'
-      }
+      },
+      message: `従業員を追加しました。ログインパスワードは「123456」です。`
     })
 
   } catch (error) {
