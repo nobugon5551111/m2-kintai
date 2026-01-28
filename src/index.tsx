@@ -1370,10 +1370,13 @@ app.get('/api/attendance', async (c) => {
       
       return {
         id: record.id,
+        employee_id: record.employee_id,
         date: record.date,
         employee_name: record.employee_name,
         start_time: startTime,
         end_time: endTime,
+        break_start_time: record.break_start_time || null,
+        break_end_time: record.break_end_time || null,
         break_minutes: record.break_minutes || 0,
         work_minutes: workMinutes,
         overtime_minutes: overtimeMinutes,
@@ -1702,11 +1705,14 @@ app.put('/api/admin/attendance/:id', async (c) => {
     }
     
     // 部分更新: 送信された項目のみを更新、未送信の項目は既存値を保持
+    // clear_break_timesフラグがtrueの場合、休憩開始/終了時刻をNULLにクリア（管理者修正時）
+    const clearBreakTimes = updateData.clear_break_times === true
+    
     const mergedData = {
       clock_in_time: updateData.clock_in_time !== undefined ? updateData.clock_in_time : existingRecord.clock_in_time,
       clock_out_time: updateData.clock_out_time !== undefined ? updateData.clock_out_time : existingRecord.clock_out_time,
-      break_start_time: updateData.break_start_time !== undefined ? updateData.break_start_time : existingRecord.break_start_time,
-      break_end_time: updateData.break_end_time !== undefined ? updateData.break_end_time : existingRecord.break_end_time,
+      break_start_time: clearBreakTimes ? null : (updateData.break_start_time !== undefined ? updateData.break_start_time : existingRecord.break_start_time),
+      break_end_time: clearBreakTimes ? null : (updateData.break_end_time !== undefined ? updateData.break_end_time : existingRecord.break_end_time),
       break_minutes: updateData.break_minutes !== undefined ? updateData.break_minutes : existingRecord.break_minutes,
       work_minutes: updateData.work_minutes !== undefined ? updateData.work_minutes : existingRecord.work_minutes,
       overtime_minutes: updateData.overtime_minutes !== undefined ? updateData.overtime_minutes : existingRecord.overtime_minutes,
@@ -3014,12 +3020,14 @@ app.get('/dashboard', (c) => {
                 </div>
             </div>
             
-            <!-- 編集モーダル -->
-            <div id="editModal" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full hidden">
-                <div class="relative top-20 mx-auto p-5 border w-11/12 md:w-3/4 lg:w-1/2 shadow-lg rounded-md bg-white">
+            <!-- 編集モーダル（改善版） -->
+            <div id="editModal" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full hidden z-50">
+                <div class="relative top-10 mx-auto p-5 border w-11/12 md:w-3/4 lg:w-1/2 max-w-2xl shadow-lg rounded-md bg-white">
                     <div class="mt-3">
                         <div class="flex justify-between items-center mb-4">
-                            <h3 class="text-lg font-medium text-gray-900">勤怠記録編集</h3>
+                            <h3 class="text-lg font-bold text-gray-900">
+                                <i class="fas fa-edit mr-2 text-blue-600"></i>勤怠記録修正
+                            </h3>
                             <button id="closeModal" class="text-gray-400 hover:text-gray-600">
                                 <i class="fas fa-times text-xl"></i>
                             </button>
@@ -3027,56 +3035,101 @@ app.get('/dashboard', (c) => {
                         
                         <form id="editForm" class="space-y-4">
                             <input type="hidden" id="editRecordId" />
+                            <input type="hidden" id="editRecordDate" />
                             
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div>
-                                    <label class="block text-sm font-medium text-gray-700 mb-2">出勤時刻</label>
-                                    <input type="datetime-local" id="editClockIn" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
-                                </div>
-                                <div>
-                                    <label class="block text-sm font-medium text-gray-700 mb-2">退勤時刻</label>
-                                    <input type="datetime-local" id="editClockOut" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                            <!-- 基本情報（参考表示） -->
+                            <div class="p-4 bg-blue-50 rounded-lg border border-blue-200">
+                                <h4 class="font-medium text-blue-800 mb-2">
+                                    <i class="fas fa-info-circle mr-1"></i>基本情報
+                                </h4>
+                                <div class="text-sm text-blue-700 space-y-1">
+                                    <p>従業員: <span id="editEmployeeName" class="font-bold">-</span></p>
+                                    <p>日付: <span id="editDateDisplay" class="font-bold">-</span></p>
                                 </div>
                             </div>
                             
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div>
-                                    <label class="block text-sm font-medium text-gray-700 mb-2">休憩開始時刻</label>
-                                    <input type="datetime-local" id="editBreakStart" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
-                                </div>
-                                <div>
-                                    <label class="block text-sm font-medium text-gray-700 mb-2">休憩終了時刻</label>
-                                    <input type="datetime-local" id="editBreakEnd" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
-                                </div>
-                            </div>
-                            
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div>
-                                    <label class="block text-sm font-medium text-gray-700 mb-2">休憩時間（分）</label>
-                                    <input type="number" id="editBreakMinutes" min="0" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
-                                </div>
-                                <div>
-                                    <label class="block text-sm font-medium text-gray-700 mb-2">残業時間（分）</label>
-                                    <input type="number" id="editOvertimeMinutes" min="0" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                            <!-- 休憩記録の参考情報 -->
+                            <div id="breakRecordInfo" class="p-4 bg-yellow-50 rounded-lg border border-yellow-200 hidden">
+                                <h4 class="font-medium text-yellow-800 mb-2">
+                                    <i class="fas fa-clock mr-1"></i>元の休憩記録（参考）
+                                </h4>
+                                <div class="text-sm text-yellow-700 space-y-1">
+                                    <p id="breakButtonRecord">休憩ボタン記録: <span class="font-bold">-</span></p>
+                                    <p id="breakReportedValue">退勤時申告: <span class="font-bold">-</span></p>
                                 </div>
                             </div>
                             
+                            <!-- 修正項目 -->
+                            <div class="p-4 bg-gray-50 rounded-lg border border-gray-200">
+                                <h4 class="font-medium text-gray-800 mb-3">
+                                    <i class="fas fa-pencil-alt mr-1"></i>修正項目
+                                </h4>
+                                
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-1">出勤時刻</label>
+                                        <input type="time" id="editClockInTime" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                    </div>
+                                    <div>
+                                        <label class="block text-sm font-medium text-gray-700 mb-1">
+                                            退勤時刻
+                                            <span id="nextDayIndicator" class="ml-2 text-xs text-orange-600 hidden">（翌日）</span>
+                                        </label>
+                                        <input type="time" id="editClockOutTime" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" />
+                                    </div>
+                                </div>
+                                
+                                <div class="mt-4">
+                                    <label class="block text-sm font-medium text-gray-700 mb-1">
+                                        休憩時間（分）
+                                        <span id="legalBreakHint" class="ml-2 text-xs text-gray-500"></span>
+                                    </label>
+                                    <input type="number" id="editBreakMinutes" min="0" max="480" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" placeholder="例: 60" />
+                                </div>
+                            </div>
+                            
+                            <!-- 自動計算結果（リアルタイム表示） -->
+                            <div class="p-4 bg-green-50 rounded-lg border border-green-200">
+                                <h4 class="font-medium text-green-800 mb-2">
+                                    <i class="fas fa-calculator mr-1"></i>自動計算結果
+                                </h4>
+                                <div class="grid grid-cols-2 gap-4 text-sm">
+                                    <div>
+                                        <span class="text-green-700">勤務時間:</span>
+                                        <span id="calcWorkTime" class="font-bold text-green-800 ml-1">-</span>
+                                    </div>
+                                    <div>
+                                        <span class="text-green-700">残業時間:</span>
+                                        <span id="calcOvertimeTime" class="font-bold text-green-800 ml-1">-</span>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- 警告表示エリア -->
+                            <div id="editWarnings" class="hidden">
+                                <!-- 警告は動的に追加される -->
+                            </div>
+                            
+                            <!-- 備考 -->
                             <div>
-                                <label class="block text-sm font-medium text-gray-700 mb-2">備考</label>
-                                <textarea id="editNotes" rows="3" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500"></textarea>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">備考</label>
+                                <textarea id="editNotes" rows="2" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" placeholder="必要に応じて備考を入力"></textarea>
                             </div>
                             
+                            <!-- 修正理由（必須） -->
                             <div>
-                                <label class="block text-sm font-medium text-gray-700 mb-2">修正理由</label>
-                                <textarea id="editReason" rows="2" class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" placeholder="修正理由を入力してください"></textarea>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">
+                                    修正理由 <span class="text-red-500">*</span>
+                                </label>
+                                <textarea id="editReason" rows="2" required class="w-full p-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500" placeholder="例: 従業員より休憩60分との報告を受け修正"></textarea>
                             </div>
                             
-                            <div class="flex justify-end space-x-3 pt-4">
+                            <div class="flex justify-end space-x-3 pt-4 border-t">
                                 <button type="button" id="cancelEdit" class="px-4 py-2 bg-gray-300 text-gray-700 rounded-md hover:bg-gray-400">
-                                    キャンセル
+                                    <i class="fas fa-times mr-1"></i>キャンセル
                                 </button>
-                                <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">
-                                    保存
+                                <button type="submit" id="saveEditBtn" class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">
+                                    <i class="fas fa-save mr-1"></i>保存
                                 </button>
                             </div>
                         </form>

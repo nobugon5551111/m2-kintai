@@ -713,21 +713,56 @@ class AdminApp {
                 return;
             }
             
+            // 編集中のレコード情報を保持
+            this.editingRecord = record;
+            
             // モーダルにデータを設定
             document.getElementById('editRecordId').value = recordId;
+            document.getElementById('editRecordDate').value = record.date;
             
-            // 日付と時刻を結合してdatetime-local形式に変換
+            // 基本情報を表示
+            document.getElementById('editEmployeeName').textContent = record.employee_name || '-';
+            document.getElementById('editDateDisplay').textContent = record.date || '-';
+            
+            // 出勤・退勤時刻をHH:MM形式で設定
+            const clockInTimeEl = document.getElementById('editClockInTime');
+            const clockOutTimeEl = document.getElementById('editClockOutTime');
+            
             if (record.start_time) {
-                document.getElementById('editClockIn').value = record.date + 'T' + record.start_time;
-            }
-            if (record.end_time) {
-                document.getElementById('editClockOut').value = record.date + 'T' + record.end_time;
+                // ISO形式からHH:MM部分を抽出
+                const startTimeStr = record.start_time.includes('T') 
+                    ? record.start_time.slice(11, 16) 
+                    : record.start_time.slice(0, 5);
+                clockInTimeEl.value = startTimeStr;
+            } else {
+                clockInTimeEl.value = '';
             }
             
+            if (record.end_time) {
+                // ISO形式からHH:MM部分を抽出
+                const endTimeStr = record.end_time.includes('T') 
+                    ? record.end_time.slice(11, 16) 
+                    : record.end_time.slice(0, 5);
+                clockOutTimeEl.value = endTimeStr;
+            } else {
+                clockOutTimeEl.value = '';
+            }
+            
+            // 休憩時間
             document.getElementById('editBreakMinutes').value = record.break_minutes || 0;
-            document.getElementById('editOvertimeMinutes').value = record.overtime_minutes || 0;
+            
+            // 休憩記録の参考情報を表示
+            this.displayBreakRecordInfo(record);
+            
+            // 備考・修正理由をリセット
             document.getElementById('editNotes').value = record.notes || '';
             document.getElementById('editReason').value = '';
+            
+            // リアルタイム計算用のイベントリスナーを設定
+            this.setupEditModalCalculation();
+            
+            // 初期計算を実行
+            this.calculateWorkTime();
             
             // モーダルを表示
             document.getElementById('editModal').classList.remove('hidden');
@@ -737,66 +772,249 @@ class AdminApp {
         }
     }
     
+    // 休憩記録の参考情報を表示
+    displayBreakRecordInfo(record) {
+        const breakInfoDiv = document.getElementById('breakRecordInfo');
+        const breakButtonRecordEl = document.getElementById('breakButtonRecord');
+        const breakReportedValueEl = document.getElementById('breakReportedValue');
+        
+        let hasBreakInfo = false;
+        
+        // 休憩ボタン記録（break_start_time, break_end_time がある場合）
+        if (record.break_start_time || record.break_end_time) {
+            const startTime = record.break_start_time 
+                ? (record.break_start_time.includes('T') ? record.break_start_time.slice(11, 16) : record.break_start_time.slice(0, 5))
+                : '-';
+            const endTime = record.break_end_time 
+                ? (record.break_end_time.includes('T') ? record.break_end_time.slice(11, 16) : record.break_end_time.slice(0, 5))
+                : '-';
+            
+            // 休憩ボタンで記録された時間を計算
+            let buttonMinutes = '-';
+            if (record.break_start_time && record.break_end_time) {
+                const start = new Date(record.break_start_time);
+                const end = new Date(record.break_end_time);
+                buttonMinutes = Math.ceil((end - start) / (1000 * 60)) + '分';
+            }
+            
+            breakButtonRecordEl.innerHTML = `休憩ボタン記録: <span class="font-bold">${startTime}〜${endTime}（${buttonMinutes}）</span>`;
+            hasBreakInfo = true;
+        } else {
+            breakButtonRecordEl.innerHTML = `休憩ボタン記録: <span class="font-bold text-gray-400">なし</span>`;
+        }
+        
+        // 現在の休憩時間（退勤時申告または休憩ボタンからの計算値）
+        const currentBreakMinutes = record.break_minutes || 0;
+        breakReportedValueEl.innerHTML = `現在の記録値: <span class="font-bold">${currentBreakMinutes}分</span>`;
+        
+        // 休憩情報があれば表示
+        if (hasBreakInfo || currentBreakMinutes > 0) {
+            breakInfoDiv.classList.remove('hidden');
+        } else {
+            breakInfoDiv.classList.add('hidden');
+        }
+    }
+    
+    // 編集モーダルのリアルタイム計算設定
+    setupEditModalCalculation() {
+        const clockInTimeEl = document.getElementById('editClockInTime');
+        const clockOutTimeEl = document.getElementById('editClockOutTime');
+        const breakMinutesEl = document.getElementById('editBreakMinutes');
+        
+        // 既存のリスナーを削除（重複防止）
+        const newClockInEl = clockInTimeEl.cloneNode(true);
+        const newClockOutEl = clockOutTimeEl.cloneNode(true);
+        const newBreakEl = breakMinutesEl.cloneNode(true);
+        
+        clockInTimeEl.parentNode.replaceChild(newClockInEl, clockInTimeEl);
+        clockOutTimeEl.parentNode.replaceChild(newClockOutEl, clockOutTimeEl);
+        breakMinutesEl.parentNode.replaceChild(newBreakEl, breakMinutesEl);
+        
+        // 新しいリスナーを追加
+        newClockInEl.addEventListener('input', () => this.calculateWorkTime());
+        newClockOutEl.addEventListener('input', () => this.calculateWorkTime());
+        newBreakEl.addEventListener('input', () => this.calculateWorkTime());
+    }
+    
+    // 勤務時間のリアルタイム計算
+    calculateWorkTime() {
+        const clockInTime = document.getElementById('editClockInTime').value;
+        const clockOutTime = document.getElementById('editClockOutTime').value;
+        const breakMinutes = parseInt(document.getElementById('editBreakMinutes').value) || 0;
+        const recordDate = document.getElementById('editRecordDate').value;
+        
+        const calcWorkTimeEl = document.getElementById('calcWorkTime');
+        const calcOvertimeEl = document.getElementById('calcOvertimeTime');
+        const nextDayIndicator = document.getElementById('nextDayIndicator');
+        const legalBreakHint = document.getElementById('legalBreakHint');
+        const warningsDiv = document.getElementById('editWarnings');
+        
+        // 警告をクリア
+        warningsDiv.innerHTML = '';
+        warningsDiv.classList.add('hidden');
+        
+        if (!clockInTime || !clockOutTime) {
+            calcWorkTimeEl.textContent = '-';
+            calcOvertimeEl.textContent = '-';
+            nextDayIndicator.classList.add('hidden');
+            legalBreakHint.textContent = '';
+            return;
+        }
+        
+        // 時刻を分に変換
+        const [inHour, inMin] = clockInTime.split(':').map(Number);
+        const [outHour, outMin] = clockOutTime.split(':').map(Number);
+        
+        let inTotalMin = inHour * 60 + inMin;
+        let outTotalMin = outHour * 60 + outMin;
+        
+        // 日付跨ぎ判定
+        let isNextDay = false;
+        if (outTotalMin <= inTotalMin) {
+            outTotalMin += 24 * 60; // 翌日扱い
+            isNextDay = true;
+        }
+        
+        // 翌日インジケーター
+        if (isNextDay) {
+            nextDayIndicator.classList.remove('hidden');
+        } else {
+            nextDayIndicator.classList.add('hidden');
+        }
+        
+        // 勤務時間計算
+        const totalMinutes = outTotalMin - inTotalMin;
+        const workMinutes = Math.max(0, totalMinutes - breakMinutes);
+        const overtimeMinutes = Math.max(0, workMinutes - 480); // 8時間超過分
+        
+        // 表示（時間:分形式）
+        const workHours = Math.floor(workMinutes / 60);
+        const workMins = workMinutes % 60;
+        const overtimeHours = Math.floor(overtimeMinutes / 60);
+        const overtimeMins = overtimeMinutes % 60;
+        
+        calcWorkTimeEl.textContent = `${workHours}時間${workMins}分`;
+        calcOvertimeEl.textContent = overtimeMinutes > 0 ? `${overtimeHours}時間${overtimeMins}分` : '0分';
+        
+        // 法定休憩時間のヒント表示
+        if (workMinutes >= 480) { // 8時間以上
+            legalBreakHint.textContent = '（法定: 60分以上）';
+            legalBreakHint.className = 'ml-2 text-xs text-orange-600';
+        } else if (workMinutes >= 360) { // 6時間以上
+            legalBreakHint.textContent = '（法定: 45分以上）';
+            legalBreakHint.className = 'ml-2 text-xs text-orange-600';
+        } else {
+            legalBreakHint.textContent = '';
+        }
+        
+        // 警告チェック
+        const warnings = [];
+        
+        // 12時間超勤務警告
+        if (totalMinutes > 720) {
+            warnings.push({
+                type: 'warning',
+                icon: 'exclamation-triangle',
+                message: `勤務時間が12時間を超えています（${Math.floor(totalMinutes / 60)}時間${totalMinutes % 60}分）`
+            });
+        }
+        
+        // 法定休憩時間不足警告
+        if (workMinutes >= 480 && breakMinutes < 60) {
+            warnings.push({
+                type: 'error',
+                icon: 'times-circle',
+                message: `8時間以上の勤務には60分以上の休憩が必要です（現在: ${breakMinutes}分）`
+            });
+        } else if (workMinutes >= 360 && breakMinutes < 45) {
+            warnings.push({
+                type: 'error',
+                icon: 'times-circle',
+                message: `6時間以上の勤務には45分以上の休憩が必要です（現在: ${breakMinutes}分）`
+            });
+        }
+        
+        // 残業4時間超警告
+        if (overtimeMinutes > 240) {
+            warnings.push({
+                type: 'warning',
+                icon: 'exclamation-triangle',
+                message: `残業時間が4時間を超えています（${overtimeHours}時間${overtimeMins}分）`
+            });
+        }
+        
+        // 警告を表示
+        if (warnings.length > 0) {
+            warningsDiv.classList.remove('hidden');
+            warningsDiv.innerHTML = warnings.map(w => `
+                <div class="p-3 ${w.type === 'error' ? 'bg-red-50 border-red-200 text-red-700' : 'bg-yellow-50 border-yellow-200 text-yellow-700'} rounded-lg border mb-2">
+                    <i class="fas fa-${w.icon} mr-2"></i>${w.message}
+                </div>
+            `).join('');
+        }
+    }
+    
     async saveEdit(e) {
         e.preventDefault();
         
         const recordId = document.getElementById('editRecordId').value;
-        const clockIn = document.getElementById('editClockIn').value;
-        const clockOut = document.getElementById('editClockOut').value;
-        const breakStart = document.getElementById('editBreakStart').value;
-        const breakEnd = document.getElementById('editBreakEnd').value;
+        const recordDate = document.getElementById('editRecordDate').value;
+        const clockInTime = document.getElementById('editClockInTime').value;
+        const clockOutTime = document.getElementById('editClockOutTime').value;
         const breakMinutesInput = document.getElementById('editBreakMinutes').value;
-        const overtimeMinutesInput = document.getElementById('editOvertimeMinutes').value;
         const notes = document.getElementById('editNotes').value;
         const reason = document.getElementById('editReason').value;
         
-        // 部分更新: 入力された項目のみを送信
+        // 修正理由の必須チェック
+        if (!reason.trim()) {
+            this.showMessage('修正理由を入力してください', 'error');
+            return;
+        }
+        
+        // 時刻を分に変換して日付跨ぎを判定
+        const [inHour, inMin] = clockInTime.split(':').map(Number);
+        const [outHour, outMin] = clockOutTime.split(':').map(Number);
+        
+        let inTotalMin = inHour * 60 + inMin;
+        let outTotalMin = outHour * 60 + outMin;
+        
+        // 日付跨ぎ判定
+        let isNextDay = false;
+        if (outTotalMin <= inTotalMin) {
+            outTotalMin += 24 * 60;
+            isNextDay = true;
+        }
+        
+        // 勤務時間・残業時間を計算
+        const breakMinutes = parseInt(breakMinutesInput) || 0;
+        const totalMinutes = outTotalMin - inTotalMin;
+        const workMinutes = Math.max(0, totalMinutes - breakMinutes);
+        const overtimeMinutes = Math.max(0, workMinutes - 480);
+        
+        // 出勤・退勤時刻をISO形式に変換
+        const clockInDateTime = `${recordDate}T${clockInTime}:00`;
+        
+        // 退勤日時（日付跨ぎの場合は翌日）
+        let clockOutDate = recordDate;
+        if (isNextDay) {
+            const nextDay = new Date(recordDate);
+            nextDay.setDate(nextDay.getDate() + 1);
+            clockOutDate = nextDay.toISOString().split('T')[0];
+        }
+        const clockOutDateTime = `${clockOutDate}T${clockOutTime}:00`;
+        
+        // 送信データを構築
         const updateData = {
-            modification_reason: reason || '管理者による修正'
+            clock_in_time: clockInDateTime,
+            clock_out_time: clockOutDateTime,
+            break_minutes: breakMinutes,
+            work_minutes: workMinutes,
+            overtime_minutes: overtimeMinutes,
+            notes: notes,
+            modification_reason: reason,
+            // 管理者修正時は休憩開始/終了時刻をNULLクリア
+            clear_break_times: true
         };
-        
-        // 出勤時刻が入力されている場合のみ追加
-        if (clockIn) {
-            updateData.clock_in_time = clockIn;
-        }
-        
-        // 退勤時刻が入力されている場合のみ追加
-        if (clockOut) {
-            updateData.clock_out_time = clockOut;
-        }
-        
-        // 休憩開始時刻が入力されている場合のみ追加
-        if (breakStart) {
-            updateData.break_start_time = breakStart;
-        }
-        
-        // 休憩終了時刻が入力されている場合のみ追加
-        if (breakEnd) {
-            updateData.break_end_time = breakEnd;
-        }
-        
-        // 休憩時間が入力されている場合のみ追加
-        if (breakMinutesInput !== '') {
-            updateData.break_minutes = parseInt(breakMinutesInput) || 0;
-        }
-        
-        // 残業時間が入力されている場合のみ追加
-        if (overtimeMinutesInput !== '') {
-            updateData.overtime_minutes = parseInt(overtimeMinutesInput) || 0;
-        }
-        
-        // 勤務時間を計算（出勤・退勤が両方入力されている場合のみ）
-        if (clockIn && clockOut) {
-            const startTime = new Date(clockIn);
-            const endTime = new Date(clockOut);
-            const breakMins = breakMinutesInput !== '' ? parseInt(breakMinutesInput) : 0;
-            updateData.work_minutes = Math.ceil((endTime - startTime) / (1000 * 60)) - breakMins;
-        }
-        
-        // 備考が入力されている場合のみ追加
-        if (notes !== '') {
-            updateData.notes = notes;
-        }
         
         console.log('送信データ:', updateData);
         
@@ -805,7 +1023,7 @@ class AdminApp {
                 headers: { Authorization: `Bearer ${this.sessionToken}` }
             });
             
-            this.showMessage('勤怠記録を更新しました', 'success');
+            this.showMessage('勤怠記録を修正しました', 'success');
             this.closeEditModal();
             await this.loadAttendanceRecords();
         } catch (error) {
@@ -843,6 +1061,22 @@ class AdminApp {
         const form = document.getElementById('editForm');
         if (modal) modal.classList.add('hidden');
         if (form) form.reset();
+        
+        // 編集中のレコード情報をクリア
+        this.editingRecord = null;
+        
+        // 警告エリアをクリア
+        const warningsDiv = document.getElementById('editWarnings');
+        if (warningsDiv) {
+            warningsDiv.innerHTML = '';
+            warningsDiv.classList.add('hidden');
+        }
+        
+        // 計算結果をリセット
+        const calcWorkTimeEl = document.getElementById('calcWorkTime');
+        const calcOvertimeEl = document.getElementById('calcOvertimeTime');
+        if (calcWorkTimeEl) calcWorkTimeEl.textContent = '-';
+        if (calcOvertimeEl) calcOvertimeEl.textContent = '-';
     }
     
     async clockIn() {
