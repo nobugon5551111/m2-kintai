@@ -1674,37 +1674,101 @@ class AdminApp {
         const container = document.getElementById('paidLeavesTable');
         if (!container) return;
         
-        let html = `
+        // 未承認の申請を先に表示するようにソート
+        const sortedLeaves = [...leaves].sort((a, b) => {
+            // 未承認を先に
+            if (a.approved === 0 && b.approved !== 0) return -1;
+            if (a.approved !== 0 && b.approved === 0) return 1;
+            // 同じステータスなら日付順（新しい順）
+            return new Date(b.leave_date) - new Date(a.leave_date);
+        });
+        
+        // 未承認の申請数をカウント
+        const pendingCount = leaves.filter(l => l.approved === 0).length;
+        
+        let html = '';
+        
+        // 未承認申請がある場合はアラートを表示
+        if (pendingCount > 0) {
+            html += `
+                <div class="mb-4 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
+                    <div class="flex items-center">
+                        <i class="fas fa-exclamation-circle text-yellow-600 mr-2"></i>
+                        <span class="font-medium text-yellow-800">未承認の有給申請が ${pendingCount} 件あります</span>
+                    </div>
+                </div>
+            `;
+        }
+        
+        html += `
             <table class="min-w-full divide-y divide-gray-200">
                 <thead class="bg-gray-50">
                     <tr>
-                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">社員名</th>
-                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">開始日</th>
-                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">終了日</th>
-                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">日数</th>
-                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">理由</th>
-                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">申請日</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">状態</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">社員名</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">取得日</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">理由</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">申請日</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">種別</th>
+                        <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">操作</th>
                     </tr>
                 </thead>
                 <tbody class="bg-white divide-y divide-gray-200">
         `;
         
-        if (leaves.length === 0) {
+        if (sortedLeaves.length === 0) {
             html += `
                 <tr>
-                    <td colspan="6" class="px-6 py-4 text-center text-gray-500">有給申請がありません</td>
+                    <td colspan="7" class="px-4 py-4 text-center text-gray-500">有給申請がありません</td>
                 </tr>
             `;
         } else {
-            leaves.forEach(leave => {
+            sortedLeaves.forEach(leave => {
+                // 承認状態のバッジ
+                let statusBadge = '';
+                let rowClass = '';
+                if (leave.approved === 1) {
+                    statusBadge = '<span class="px-2 py-1 text-xs font-medium rounded-full bg-green-100 text-green-800"><i class="fas fa-check mr-1"></i>承認済</span>';
+                } else if (leave.approved === 0) {
+                    statusBadge = '<span class="px-2 py-1 text-xs font-medium rounded-full bg-yellow-100 text-yellow-800"><i class="fas fa-clock mr-1"></i>未承認</span>';
+                    rowClass = 'bg-yellow-50';
+                } else {
+                    statusBadge = '<span class="px-2 py-1 text-xs font-medium rounded-full bg-red-100 text-red-800"><i class="fas fa-times mr-1"></i>却下</span>';
+                }
+                
+                // 種別（強制取得かどうか）
+                const typeLabel = leave.is_mandatory 
+                    ? '<span class="px-2 py-1 text-xs font-medium rounded-full bg-purple-100 text-purple-800">強制取得</span>'
+                    : '<span class="px-2 py-1 text-xs font-medium rounded-full bg-blue-100 text-blue-800">通常申請</span>';
+                
+                // 操作ボタン（未承認の場合のみ表示）
+                let actionButtons = '';
+                if (leave.approved === 0) {
+                    actionButtons = `
+                        <div class="flex space-x-2">
+                            <button onclick="window.adminApp.approvePaidLeave(${leave.id}, true)" 
+                                    class="px-3 py-1 bg-green-600 text-white text-xs rounded hover:bg-green-700 transition-colors">
+                                <i class="fas fa-check mr-1"></i>承認
+                            </button>
+                            <button onclick="window.adminApp.approvePaidLeave(${leave.id}, false)" 
+                                    class="px-3 py-1 bg-red-600 text-white text-xs rounded hover:bg-red-700 transition-colors">
+                                <i class="fas fa-times mr-1"></i>却下
+                            </button>
+                        </div>
+                    `;
+                } else {
+                    actionButtons = '<span class="text-gray-400 text-sm">-</span>';
+                }
+                
                 html += `
-                    <tr>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">${leave.employee_name}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${leave.start_date}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${leave.end_date}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${leave.days}日</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${leave.reason}</td>
-                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">${new Date(leave.created_at).toLocaleDateString('ja-JP')}</td>
+                    <tr class="${rowClass}">
+                        <td class="px-4 py-3 whitespace-nowrap">${statusBadge}</td>
+                        <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">${leave.employee_name}</td>
+                        <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${leave.leave_date}</td>
+                        <td class="px-4 py-3 text-sm text-gray-900 max-w-xs truncate" title="${leave.reason || ''}">${leave.reason || '-'}</td>
+                        <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">${new Date(leave.created_at).toLocaleDateString('ja-JP')}</td>
+                        <td class="px-4 py-3 whitespace-nowrap">${typeLabel}</td>
+                        <td class="px-4 py-3 whitespace-nowrap">${actionButtons}</td>
                     </tr>
                 `;
             });
@@ -1716,6 +1780,41 @@ class AdminApp {
         `;
         
         container.innerHTML = html;
+    }
+    
+    // 有給申請の承認/却下
+    async approvePaidLeave(leaveId, approved) {
+        const action = approved ? '承認' : '却下';
+        if (!confirm(`この有給申請を${action}しますか？`)) {
+            return;
+        }
+        
+        try {
+            await axios.post('/api/paid-leaves/approve', {
+                leave_id: leaveId,
+                approved: approved ? 1 : -1,
+                approved_by: this.currentUser?.id || 1
+            }, {
+                headers: { Authorization: `Bearer ${this.sessionToken}` }
+            });
+            
+            this.showMessage(`有給申請を${action}しました`, 'success');
+            
+            // 現在選択されている年で履歴を再読み込み
+            const yearSelector = document.getElementById('leaveYearSelector');
+            const currentYear = yearSelector ? yearSelector.value : new Date().getFullYear().toString();
+            await this.loadPaidLeaves(currentYear);
+            
+            // 有給取得状況も更新
+            const statusYearSelector = document.getElementById('statusYearSelector');
+            if (statusYearSelector) {
+                await this.loadPaidLeaveStatus(statusYearSelector.value);
+            }
+            
+        } catch (error) {
+            console.error('有給承認エラー:', error);
+            this.showMessage(error.response?.data?.error || `有給申請の${action}に失敗しました`, 'error');
+        }
     }
     
     // ===== レポート生成機能 =====
