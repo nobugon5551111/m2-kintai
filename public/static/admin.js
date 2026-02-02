@@ -2368,8 +2368,22 @@ class AdminApp {
                 console.log('Response OK:', response.ok);
                 
                 if (!response.ok) {
-                    const error = await response.json();
-                    throw new Error(error.error || '保存に失敗しました');
+                    const errorData = await response.json();
+                    
+                    // 無効な従業員が存在する場合は復活オプションを提示
+                    if (response.status === 409 && errorData.error === 'inactive_employee_exists') {
+                        document.body.removeChild(modal);
+                        const shouldReactivate = confirm(
+                            `${errorData.message}\n\n「OK」を押すと復活します。\n「キャンセル」を押すと新規登録をキャンセルします。`
+                        );
+                        
+                        if (shouldReactivate) {
+                            await this.reactivateEmployee(errorData.employee_id);
+                        }
+                        return;
+                    }
+                    
+                    throw new Error(errorData.error || errorData.message || '保存に失敗しました');
                 }
                 
                 document.body.removeChild(modal);
@@ -2458,6 +2472,38 @@ class AdminApp {
             
         } catch (error) {
             console.error('Error deleting employee:', error);
+            this.showMessage(error.message, 'error');
+        }
+    }
+    
+    async reactivateEmployee(employeeId) {
+        console.log('=== reactivateEmployee called ===');
+        console.log('Employee ID:', employeeId);
+        
+        try {
+            const response = await fetch(`/api/employees/${employeeId}/reactivate`, {
+                method: 'POST',
+                headers: { 
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${this.sessionToken}` 
+                }
+            });
+            
+            console.log('Reactivate response status:', response.status);
+            
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(errorData.error || '復活に失敗しました');
+            }
+            
+            const result = await response.json();
+            this.showMessage(result.message || '従業員を復活しました', 'success');
+            console.log('Calling loadEmployees after reactivate...');
+            await this.loadEmployees();
+            console.log('loadEmployees completed');
+            
+        } catch (error) {
+            console.error('Error reactivating employee:', error);
             this.showMessage(error.message, 'error');
         }
     }

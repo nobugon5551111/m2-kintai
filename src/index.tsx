@@ -459,10 +459,19 @@ app.post('/api/employees', async (c) => {
 
     // 名前の重複チェック（本番DBに UNIQUE 制約があるため）
     const nameExists = await c.env.DB.prepare(
-      'SELECT id FROM employees WHERE name = ?'
-    ).bind(name).first()
+      'SELECT id, name, active FROM employees WHERE name = ?'
+    ).bind(name).first() as { id: number; name: string; active: number } | null
     
     if (nameExists) {
+      // 無効な従業員が存在する場合は復活オプションを提示
+      if (nameExists.active === 0) {
+        return c.json({ 
+          error: 'inactive_employee_exists',
+          message: `「${name}」は無効な従業員として登録されています。復活させますか？`,
+          employee_id: nameExists.id,
+          can_reactivate: true
+        }, 409) // 409 Conflict
+      }
       return c.json({ error: 'この名前は既に登録されています。別の名前を入力してください。' }, 400)
     }
 
@@ -680,6 +689,60 @@ app.delete('/api/employees/:id', async (c) => {
   } catch (error) {
     console.error('Error deleting employee:', error)
     return c.json({ error: 'Failed to delete employee' }, 500)
+  }
+})
+
+// 従業員復活（管理者のみ）
+app.post('/api/employees/:id/reactivate', async (c) => {
+  try {
+    // 認証確認
+    const authHeader = c.req.header('Authorization')
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Unauthorized' }, 401)
+    }
+    
+    const token = authHeader.split(' ')[1]
+    const session = await c.env.DB.prepare(
+      'SELECT * FROM user_sessions WHERE session_token = ?'
+    ).bind(token).first()
+    
+    if (!session || session.role !== 'admin') {
+      return c.json({ error: 'Admin access required' }, 403)
+    }
+
+    const employeeId = c.req.param('id')
+
+    // 従業員存在確認
+    const existing = await c.env.DB.prepare(
+      'SELECT * FROM employees WHERE id = ?'
+    ).bind(employeeId).first() as any
+    
+    if (!existing) {
+      return c.json({ error: '従業員が見つかりません' }, 404)
+    }
+
+    if (existing.active === 1) {
+      return c.json({ error: 'この従業員は既に有効です' }, 400)
+    }
+
+    // 復活（activeを1に設定）
+    await c.env.DB.prepare(
+      'UPDATE employees SET active = 1, updated_at = ? WHERE id = ?'
+    ).bind(getJSTNow(), employeeId).run()
+
+    return c.json({ 
+      success: true, 
+      message: `従業員「${existing.name}」を復活しました`,
+      employee: {
+        id: existing.id,
+        name: existing.name,
+        employee_number: existing.employee_number
+      }
+    })
+
+  } catch (error) {
+    console.error('Error reactivating employee:', error)
+    return c.json({ error: 'Failed to reactivate employee' }, 500)
   }
 })
 
