@@ -439,16 +439,31 @@ app.post('/api/employees', async (c) => {
       employee_number, 
       name, 
       email, 
+      phone,
       department, 
       position, 
       employee_type = 'employee',
       hourly_wage,
-      monthly_salary
+      monthly_salary,
+      standard_start_time,
+      annual_paid_leave_days,
+      paid_leave_grant_year,
+      driver_capable,
+      sc_capable
     } = await c.req.json()
 
     // 必須項目チェック
     if (!name) {
       return c.json({ error: '名前は必須です' }, 400)
+    }
+
+    // 名前の重複チェック（本番DBに UNIQUE 制約があるため）
+    const nameExists = await c.env.DB.prepare(
+      'SELECT id FROM employees WHERE name = ?'
+    ).bind(name).first()
+    
+    if (nameExists) {
+      return c.json({ error: 'この名前は既に登録されています。別の名前を入力してください。' }, 400)
     }
 
     // 社員番号の重複チェック
@@ -497,15 +512,22 @@ app.post('/api/employees', async (c) => {
 
     // 従業員を追加
     const now = getJSTNow()
+    const defaultStartTime = standard_start_time || (employee_type === 'employee' ? '08:00' : '09:00')
     const result = await c.env.DB.prepare(
       `INSERT INTO employees (
-        employee_number, name, email, department, position, 
-        employee_type, hourly_wage, monthly_salary, standard_start_time, active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        employee_number, name, email, phone, department, position, 
+        employee_type, hourly_wage, monthly_salary, standard_start_time, 
+        annual_paid_leave_days, paid_leave_grant_year, driver_capable, sc_capable,
+        active, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
     ).bind(
-      newEmployeeNumber, name, email || null, department || null, position || null,
+      newEmployeeNumber, name, email || null, phone || null, department || null, position || null,
       employee_type, hourly_wage || null, monthly_salary || null,
-      employee_type === 'employee' ? '08:00' : '09:00', // デフォルト：employee=8時、temp=9時
+      defaultStartTime,
+      annual_paid_leave_days || 10,
+      paid_leave_grant_year || new Date().getFullYear(),
+      driver_capable ? 1 : 0,
+      sc_capable ? 1 : 0,
       now, now
     ).run()
 
