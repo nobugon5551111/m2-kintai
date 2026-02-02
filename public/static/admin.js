@@ -2400,10 +2400,27 @@ class AdminApp {
             }
         });
         
-        // モーダル外クリックで閉じる
+        // モーダル外クリックで閉じる（確認ダイアログ付き）
         modal.addEventListener('click', (e) => {
             if (e.target === modal) {
-                document.body.removeChild(modal);
+                // フォームに入力があるかチェック
+                const name = document.getElementById('employeeName')?.value?.trim();
+                const email = document.getElementById('employeeEmail')?.value?.trim();
+                const phone = document.getElementById('employeePhone')?.value?.trim();
+                const department = document.getElementById('employeeDepartment')?.value?.trim();
+                const position = document.getElementById('employeePosition')?.value?.trim();
+                
+                const hasInput = name || email || phone || department || position;
+                
+                if (hasInput) {
+                    // 入力がある場合は確認
+                    if (confirm('入力中のデータがあります。閉じてもよろしいですか？')) {
+                        document.body.removeChild(modal);
+                    }
+                } else {
+                    // 入力がない場合はそのまま閉じる
+                    document.body.removeChild(modal);
+                }
             }
         });
     }
