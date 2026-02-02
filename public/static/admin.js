@@ -248,6 +248,73 @@ class AdminApp {
                 element.addEventListener(eventType, el.action);
             }
         });
+        
+        // 勤怠編集モーダルの背景クリック処理
+        const editModal = document.getElementById('editModal');
+        if (editModal) {
+            editModal.addEventListener('click', (e) => {
+                if (e.target === editModal) {
+                    // フォームに変更があるかチェック
+                    const clockIn = document.getElementById('editClockIn')?.value;
+                    const clockOut = document.getElementById('editClockOut')?.value;
+                    const breakMinutes = document.getElementById('editBreakMinutes')?.value;
+                    const notes = document.getElementById('editNotes')?.value?.trim();
+                    const reason = document.getElementById('editReason')?.value?.trim();
+                    
+                    const hasChanges = clockIn || clockOut || breakMinutes || notes || reason;
+                    
+                    if (hasChanges) {
+                        if (confirm('入力中のデータがあります。閉じてもよろしいですか？')) {
+                            this.closeEditModal();
+                        }
+                    } else {
+                        this.closeEditModal();
+                    }
+                }
+            });
+        }
+        
+        // 強制有給モーダルの背景クリック処理
+        const mandatoryModal = document.getElementById('mandatoryLeaveModal');
+        if (mandatoryModal) {
+            mandatoryModal.addEventListener('click', (e) => {
+                if (e.target === mandatoryModal) {
+                    // 日付選択があるかチェック
+                    const selectedDates = document.querySelectorAll('#mandatoryLeaveModal input[type="checkbox"]:checked');
+                    
+                    if (selectedDates.length > 0) {
+                        if (confirm('選択中の日付があります。閉じてもよろしいですか？')) {
+                            mandatoryModal.classList.add('hidden');
+                        }
+                    } else {
+                        mandatoryModal.classList.add('hidden');
+                    }
+                }
+            });
+        }
+        
+        // 従業員編集モーダルの背景クリック処理
+        const employeeEditModal = document.getElementById('employeeEditModal');
+        if (employeeEditModal) {
+            employeeEditModal.addEventListener('click', (e) => {
+                if (e.target === employeeEditModal) {
+                    // フォームに入力があるかチェック
+                    const name = document.getElementById('editEmployeeName')?.value?.trim();
+                    const email = document.getElementById('editEmployeeEmail')?.value?.trim();
+                    const phone = document.getElementById('editEmployeePhone')?.value?.trim();
+                    
+                    const hasInput = name || email || phone;
+                    
+                    if (hasInput) {
+                        if (confirm('入力中のデータがあります。閉じてもよろしいですか？')) {
+                            employeeEditModal.classList.add('hidden');
+                        }
+                    } else {
+                        employeeEditModal.classList.add('hidden');
+                    }
+                }
+            });
+        }
     }
     
     switchTab(tabName) {
