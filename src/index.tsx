@@ -562,23 +562,7 @@ app.put('/api/employees/:id', async (c) => {
     }
 
     const employeeId = c.req.param('id')
-    const { 
-      employee_number, 
-      name, 
-      email, 
-      department, 
-      position, 
-      employee_type,
-      hourly_wage,
-      monthly_salary,
-      standard_start_time,
-      active,
-      annual_paid_leave_days,
-      paid_leave_grant_year,
-      driver_capable,
-      sc_capable,
-      phone
-    } = await c.req.json()
+    const updateData = await c.req.json()
 
     // 従業員存在確認
     const existing = await c.env.DB.prepare(
@@ -587,6 +571,25 @@ app.put('/api/employees/:id', async (c) => {
     
     if (!existing) {
       return c.json({ error: '従業員が見つかりません' }, 404)
+    }
+
+    // 既存の値とマージ（送信されていない項目は既存値を保持）
+    const merged = {
+      employee_number: updateData.employee_number !== undefined ? updateData.employee_number : existing.employee_number,
+      name: updateData.name !== undefined ? updateData.name : existing.name,
+      email: updateData.email !== undefined ? (updateData.email || null) : existing.email,
+      department: updateData.department !== undefined ? (updateData.department || null) : existing.department,
+      position: updateData.position !== undefined ? (updateData.position || null) : existing.position,
+      employee_type: updateData.employee_type !== undefined ? updateData.employee_type : existing.employee_type,
+      hourly_wage: updateData.hourly_wage !== undefined ? (updateData.hourly_wage || null) : existing.hourly_wage,
+      monthly_salary: updateData.monthly_salary !== undefined ? (updateData.monthly_salary || null) : existing.monthly_salary,
+      standard_start_time: updateData.standard_start_time !== undefined ? updateData.standard_start_time : (existing.standard_start_time || '09:00'),
+      active: updateData.active !== undefined ? (updateData.active ? 1 : 0) : existing.active,
+      annual_paid_leave_days: updateData.annual_paid_leave_days !== undefined ? updateData.annual_paid_leave_days : (existing.annual_paid_leave_days || 10),
+      paid_leave_grant_year: updateData.paid_leave_grant_year !== undefined ? updateData.paid_leave_grant_year : (existing.paid_leave_grant_year || new Date().getFullYear()),
+      driver_capable: updateData.driver_capable !== undefined ? (updateData.driver_capable ? 1 : 0) : existing.driver_capable,
+      sc_capable: updateData.sc_capable !== undefined ? (updateData.sc_capable ? 1 : 0) : existing.sc_capable,
+      phone: updateData.phone !== undefined ? (updateData.phone || null) : existing.phone
     }
 
     // 更新実行
@@ -600,11 +603,11 @@ app.put('/api/employees/:id', async (c) => {
         updated_at = ?
        WHERE id = ?`
     ).bind(
-      employee_number, name, email || null, department || null, position || null,
-      employee_type, hourly_wage || null, monthly_salary || null,
-      standard_start_time || '09:00', active ? 1 : 0,
-      annual_paid_leave_days || 10, paid_leave_grant_year || new Date().getFullYear(),
-      driver_capable ? 1 : 0, sc_capable ? 1 : 0, phone || null,
+      merged.employee_number, merged.name, merged.email, merged.department, merged.position,
+      merged.employee_type, merged.hourly_wage, merged.monthly_salary,
+      merged.standard_start_time, merged.active,
+      merged.annual_paid_leave_days, merged.paid_leave_grant_year,
+      merged.driver_capable, merged.sc_capable, merged.phone,
       getJSTNow(), employeeId
     ).run()
 

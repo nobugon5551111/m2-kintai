@@ -2175,95 +2175,114 @@ class AdminApp {
         const title = isEdit ? '従業員編集' : '新規従業員追加';
         
         const modal = document.createElement('div');
-        modal.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50';
+        modal.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 overflow-y-auto py-4';
         modal.innerHTML = `
-            <div class="bg-white rounded-lg p-6 w-full max-w-md mx-4">
-                <h3 class="text-lg font-bold mb-4">${title}</h3>
+            <div class="bg-white rounded-lg p-6 w-full max-w-lg mx-4 my-4 max-h-[90vh] overflow-y-auto">
+                <h3 class="text-lg font-bold mb-4 sticky top-0 bg-white pb-2 border-b">${title}</h3>
                 <form id="employeeForm">
-                    <div class="mb-4">
-                        <label class="block text-sm font-medium text-gray-700 mb-2">社員番号</label>
-                        <input type="text" id="employeeNumber" class="w-full p-2 border border-gray-300 rounded-md" 
-                               value="${employee?.employee_number || ''}" placeholder="自動生成されます">
+                    <div class="grid grid-cols-2 gap-4">
+                        <div class="mb-3">
+                            <label class="block text-sm font-medium text-gray-700 mb-1">社員番号</label>
+                            <input type="text" id="employeeNumber" class="w-full p-2 border border-gray-300 rounded-md text-sm" 
+                                   value="${employee?.employee_number || ''}" placeholder="自動生成">
+                        </div>
+                        <div class="mb-3">
+                            <label class="block text-sm font-medium text-gray-700 mb-1">氏名 *</label>
+                            <input type="text" id="employeeName" class="w-full p-2 border border-gray-300 rounded-md text-sm" 
+                                   value="${employee?.name || ''}" required>
+                        </div>
                     </div>
-                    <div class="mb-4">
-                        <label class="block text-sm font-medium text-gray-700 mb-2">氏名 *</label>
-                        <input type="text" id="employeeName" class="w-full p-2 border border-gray-300 rounded-md" 
-                               value="${employee?.name || ''}" required>
-                    </div>
-                    <div class="mb-4">
-                        <label class="block text-sm font-medium text-gray-700 mb-2">メールアドレス</label>
-                        <input type="email" id="employeeEmail" class="w-full p-2 border border-gray-300 rounded-md" 
+                    <div class="mb-3">
+                        <label class="block text-sm font-medium text-gray-700 mb-1">メールアドレス</label>
+                        <input type="email" id="employeeEmail" class="w-full p-2 border border-gray-300 rounded-md text-sm" 
                                value="${employee?.email || ''}" placeholder="例: example@company.com">
                     </div>
-                    <div class="mb-4">
-                        <label class="block text-sm font-medium text-gray-700 mb-2">部署</label>
-                        <input type="text" id="employeeDepartment" class="w-full p-2 border border-gray-300 rounded-md" 
-                               value="${employee?.department || ''}" placeholder="例: 営業部">
+                    <div class="mb-3">
+                        <label class="block text-sm font-medium text-gray-700 mb-1">電話番号</label>
+                        <input type="tel" id="employeePhone" class="w-full p-2 border border-gray-300 rounded-md text-sm" 
+                               value="${employee?.phone || ''}" placeholder="例: 090-1234-5678">
                     </div>
-                    <div class="mb-4">
-                        <label class="block text-sm font-medium text-gray-700 mb-2">役職</label>
-                        <input type="text" id="employeePosition" class="w-full p-2 border border-gray-300 rounded-md" 
-                               value="${employee?.position || ''}" placeholder="例: 主任">
+                    <div class="grid grid-cols-2 gap-4">
+                        <div class="mb-3">
+                            <label class="block text-sm font-medium text-gray-700 mb-1">部署</label>
+                            <input type="text" id="employeeDepartment" class="w-full p-2 border border-gray-300 rounded-md text-sm" 
+                                   value="${employee?.department || ''}" placeholder="例: 営業部">
+                        </div>
+                        <div class="mb-3">
+                            <label class="block text-sm font-medium text-gray-700 mb-1">役職</label>
+                            <input type="text" id="employeePosition" class="w-full p-2 border border-gray-300 rounded-md text-sm" 
+                                   value="${employee?.position || ''}" placeholder="例: 主任">
+                        </div>
                     </div>
-                    <div class="mb-4">
-                        <label class="block text-sm font-medium text-gray-700 mb-2">雇用形態</label>
-                        <select id="employeeType" class="w-full p-2 border border-gray-300 rounded-md">
-                            <option value="employee" ${employee?.employee_type === 'employee' ? 'selected' : ''}>正社員</option>
-                            <option value="miscellaneous" ${employee?.employee_type === 'miscellaneous' ? 'selected' : ''}>雑給</option>
-                        </select>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div class="mb-3">
+                            <label class="block text-sm font-medium text-gray-700 mb-1">雇用形態</label>
+                            <select id="employeeType" class="w-full p-2 border border-gray-300 rounded-md text-sm">
+                                <option value="employee" ${employee?.employee_type === 'employee' ? 'selected' : ''}>正社員</option>
+                                <option value="miscellaneous" ${employee?.employee_type === 'miscellaneous' ? 'selected' : ''}>雑給</option>
+                            </select>
+                        </div>
+                        <div class="mb-3">
+                            <label class="block text-sm font-medium text-gray-700 mb-1">所定始業時刻</label>
+                            <select id="standardStartTime" class="w-full p-2 border border-gray-300 rounded-md text-sm">
+                                <option value="08:00" ${employee?.standard_start_time === '08:00' ? 'selected' : ''}>08:00</option>
+                                <option value="09:00" ${employee?.standard_start_time === '09:00' || !employee?.standard_start_time ? 'selected' : ''}>09:00</option>
+                            </select>
+                        </div>
                     </div>
-                    <div class="mb-4">
-                        <label class="block text-sm font-medium text-gray-700 mb-2">所定始業時刻</label>
-                        <select id="standardStartTime" class="w-full p-2 border border-gray-300 rounded-md">
-                            <option value="08:00" ${employee?.standard_start_time === '08:00' ? 'selected' : ''}>08:00（配送・現場業務）</option>
-                            <option value="09:00" ${employee?.standard_start_time === '09:00' || !employee?.standard_start_time ? 'selected' : ''}>09:00（事務系）</option>
-                        </select>
-                        <p class="text-xs text-gray-500 mt-1">
-                            <i class="fas fa-info-circle mr-1"></i>
-                            早朝業務チェックなしの場合、この時刻に丸められます
-                        </p>
+                    
+                    <!-- 業務能力 -->
+                    <div class="mb-3 p-3 bg-gray-50 border border-gray-200 rounded-lg">
+                        <h4 class="text-sm font-bold text-gray-700 mb-2">
+                            <i class="fas fa-user-cog mr-1"></i>業務能力
+                        </h4>
+                        <div class="flex space-x-4">
+                            <label class="flex items-center">
+                                <input type="checkbox" id="driverCapable" class="mr-2" ${employee?.driver_capable ? 'checked' : ''}>
+                                <span class="text-sm">ドライバー可</span>
+                            </label>
+                            <label class="flex items-center">
+                                <input type="checkbox" id="scCapable" class="mr-2" ${employee?.sc_capable ? 'checked' : ''}>
+                                <span class="text-sm">SC可</span>
+                            </label>
+                        </div>
                     </div>
                     
                     <!-- 有給休暇設定 -->
-                    <div class="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                        <h4 class="text-sm font-bold text-blue-800 mb-3">
-                            <i class="fas fa-umbrella-beach mr-2"></i>
-                            有給休暇設定
+                    <div class="mb-3 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                        <h4 class="text-sm font-bold text-blue-800 mb-2">
+                            <i class="fas fa-umbrella-beach mr-1"></i>有給休暇設定
                         </h4>
-                        <div class="mb-3">
-                            <label class="block text-sm font-medium text-gray-700 mb-2">
-                                年間有給取得可能日数 *
-                                <i class="fas fa-info-circle text-gray-400 ml-1" title="従業員の勤続年数に応じて設定してください"></i>
-                            </label>
-                            <input type="number" id="annualPaidLeaveDays" min="0" max="40" 
-                                   class="w-full p-2 border border-gray-300 rounded-md" 
-                                   value="${employee?.annual_paid_leave_days || 10}" required>
-                            <p class="text-xs text-gray-500 mt-1">
-                                ※ 入社1年目:10日、2年目:11日、...、6年目以降:20日
-                            </p>
-                        </div>
-                        <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-2">付与年度</label>
-                            <input type="number" id="paidLeaveGrantYear" min="2020" max="2030" 
-                                   class="w-full p-2 border border-gray-300 rounded-md" 
-                                   value="${employee?.paid_leave_grant_year || new Date().getFullYear()}">
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">年間日数</label>
+                                <input type="number" id="annualPaidLeaveDays" min="0" max="40" 
+                                       class="w-full p-2 border border-gray-300 rounded-md text-sm" 
+                                       value="${employee?.annual_paid_leave_days || 10}" required>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">付与年度</label>
+                                <input type="number" id="paidLeaveGrantYear" min="2020" max="2030" 
+                                       class="w-full p-2 border border-gray-300 rounded-md text-sm" 
+                                       value="${employee?.paid_leave_grant_year || new Date().getFullYear()}">
+                            </div>
                         </div>
                     </div>
                     
                     ${isEdit ? `
-                    <div class="mb-4">
-                        <label class="block text-sm font-medium text-gray-700 mb-2">ステータス</label>
-                        <select id="employeeActive" class="w-full p-2 border border-gray-300 rounded-md">
+                    <div class="mb-3">
+                        <label class="block text-sm font-medium text-gray-700 mb-1">ステータス</label>
+                        <select id="employeeActive" class="w-full p-2 border border-gray-300 rounded-md text-sm">
                             <option value="1" ${employee?.active ? 'selected' : ''}>有効</option>
-                            <option value="0" ${!employee?.active ? 'selected' : ''}>無効</option>
+                            <option value="0" ${!employee?.active ? 'selected' : ''}>無効（退職等）</option>
                         </select>
                     </div>
                     ` : ''}
-                    <div class="flex justify-end space-x-3">
-                        <button type="button" id="cancelEmployeeBtn" class="px-4 py-2 bg-gray-300 text-gray-700 rounded-md hover:bg-gray-400">
+                    <div class="flex justify-end space-x-3 pt-3 border-t sticky bottom-0 bg-white">
+                        <button type="button" id="cancelEmployeeBtn" class="px-4 py-2 bg-gray-300 text-gray-700 rounded-md hover:bg-gray-400 text-sm">
                             キャンセル
                         </button>
-                        <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700" id="submitEmployeeBtn">
+                        <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 text-sm" id="submitEmployeeBtn">
                             ${isEdit ? '更新' : '追加'}
                         </button>
                     </div>
@@ -2311,12 +2330,15 @@ class AdminApp {
                 employee_number: document.getElementById('employeeNumber').value,
                 name: document.getElementById('employeeName').value,
                 email: document.getElementById('employeeEmail').value,
+                phone: document.getElementById('employeePhone').value,
                 department: document.getElementById('employeeDepartment').value,
                 position: document.getElementById('employeePosition').value,
                 employee_type: document.getElementById('employeeType').value,
                 standard_start_time: document.getElementById('standardStartTime').value,
                 annual_paid_leave_days: parseInt(document.getElementById('annualPaidLeaveDays').value) || 10,
                 paid_leave_grant_year: parseInt(document.getElementById('paidLeaveGrantYear').value) || new Date().getFullYear(),
+                driver_capable: document.getElementById('driverCapable').checked,
+                sc_capable: document.getElementById('scCapable').checked,
             };
             
             if (isEdit) {
